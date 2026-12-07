@@ -1,26 +1,35 @@
+# M•Toyin Cloud — production Docker image
 FROM node:20-bookworm-slim
+
+ENV NODE_ENV=production \
+    PORT=3000 \
+    SQLITE_PATH=/data/data.sqlite
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y unzip findutils \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 
-COPY . /tmp/source/
+COPY package.json ./
 
-RUN ZIP_FILE=$(find /tmp/source -maxdepth 1 -type f -name "*.zip" | head -n 1) \
-    && if [ -z "$ZIP_FILE" ]; then echo "ERROR: No ZIP found"; exit 1; fi \
-    && unzip -q "$ZIP_FILE" -d /tmp/extracted \
-    && PACKAGE_FILE=$(find /tmp/extracted -name package.json -type f | head -n 1) \
-    && if [ -z "$PACKAGE_FILE" ]; then echo "ERROR: package.json not found inside ZIP"; exit 1; fi \
-    && APP_DIR=$(dirname "$PACKAGE_FILE") \
-    && cp -a "$APP_DIR"/. /app/ \
-    && rm -rf /tmp/source /tmp/extracted
+RUN npm install --omit=dev --no-audit --no-fund \
+    && npm cache clean --force \
+    && apt-get purge -y --auto-remove python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN npm install --omit=dev --no-audit --no-fund
+COPY src ./src
+COPY public ./public
 
-ENV NODE_ENV=production
-ENV PORT=3000
+RUN mkdir -p /data && chown -R node:node /app /data
+
+VOLUME ["/data"]
 
 EXPOSE 3000
+
+USER node
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["npm", "start"]
