@@ -2,19 +2,16 @@ FROM node:20-bookworm-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y unzip \
+RUN apt-get update && apt-get install -y unzip findutils \
     && rm -rf /var/lib/apt/lists/*
 
-# Change this to your actual ZIP filename
-ARG ZIP_FILE=M-Toyin-Cloud-GitHub-Ready.zip
+COPY . /tmp/source/
 
-COPY ${ZIP_FILE} /tmp/project.zip
+RUN ZIP_FILE=$(find /tmp/source -maxdepth 1 -type f -name "*.zip" | head -n 1) \
+    && if [ -z "$ZIP_FILE" ]; then echo "ERROR: No ZIP file found in repository root"; exit 1; fi \
+    && unzip -q "$ZIP_FILE" -d /app \
+    && rm -rf /tmp/source
 
-# Extract the project
-RUN unzip -q /tmp/project.zip -d /app \
-    && rm /tmp/project.zip
-
-# Install dependencies
 RUN npm install --omit=dev
 
 ENV NODE_ENV=production
