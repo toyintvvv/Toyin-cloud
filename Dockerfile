@@ -1,4 +1,4 @@
-# toyinvps production web application
+# M•Toyin Cloud production web application
 FROM node:20-bookworm-slim
 
 ENV NODE_ENV=production \\
