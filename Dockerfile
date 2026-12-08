@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:20-bookworm-slim
 
 WORKDIR /app
 
@@ -10,20 +10,21 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends python3 make g++ && \
     rm -rf /var/lib/apt/lists/*
 
-COPY . .
+COPY Toyin-cloud/package.json ./
 
-RUN if [ -f package.json ]; then \
-      npm install --omit=dev --no-audit --no-fund; \
-    elif [ -f server/package.json ]; then \
-      cd server && npm install --omit=dev --no-audit --no-fund; \
-    else \
-      echo "ERROR: package.json not found. Check project structure." && exit 1; \
-    fi
+RUN npm install --omit=dev --no-audit --no-fund
 
-RUN mkdir -p /data && chown -R node:node /app /data
+COPY Toyin-cloud/ ./
 
-USER node
+RUN test -f src/server.js && \
+    test -f public/index.html && \
+    mkdir -p /data && \
+    chown -R node:node /app /data
+
+VOLUME ["/data"]
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "if [ -f package.json ]; then npm start; else cd server && npm start; fi"]
+USER node
+
+CMD ["npm", "start"]
