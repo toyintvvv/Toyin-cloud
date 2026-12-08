@@ -10,15 +10,14 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends python3 make g++ && \
     rm -rf /var/lib/apt/lists/*
 
-COPY Toyin-cloud/package.json ./
+COPY package.json ./
 
 RUN npm install --omit=dev --no-audit --no-fund
 
-COPY Toyin-cloud/ ./
+COPY src/ ./src/
+COPY public/ ./public/
 
-RUN test -f src/server.js && \
-    test -f public/index.html && \
-    mkdir -p /data && \
+RUN mkdir -p /data && \
     chown -R node:node /app /data
 
 VOLUME ["/data"]
