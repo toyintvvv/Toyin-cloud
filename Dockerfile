@@ -10,19 +10,20 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends python3 make g++ && \
     rm -rf /var/lib/apt/lists/*
 
-COPY package.json ./
-
-COPY package-lock.json* ./
-
-RUN npm install --omit=dev --no-audit --no-fund
-
 COPY . .
 
-RUN mkdir -p /data && \
-    chown -R node:node /app /data
+RUN if [ -f package.json ]; then \
+      npm install --omit=dev --no-audit --no-fund; \
+    elif [ -f server/package.json ]; then \
+      cd server && npm install --omit=dev --no-audit --no-fund; \
+    else \
+      echo "ERROR: package.json not found. Check project structure." && exit 1; \
+    fi
+
+RUN mkdir -p /data && chown -R node:node /app /data
 
 USER node
 
 EXPOSE 3000
 
-CMD ["npm", "start"]
+CMD ["sh", "-c", "if [ -f package.json ]; then npm start; else cd server && npm start; fi"]
