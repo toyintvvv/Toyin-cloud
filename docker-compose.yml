@@ -1,0 +1,28 @@
+services:
+  m-toyin-cloud:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: m-toyin-cloud:latest
+    container_name: m-toyin-cloud
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SQLITE_PATH: /data/data.sqlite
+    volumes:
+      - mt_cloud_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  mt_cloud_data:

@@ -1,0 +1,28 @@
+TOYIN CLOUD MACHINE — PANEL COMPATIBILITY
+
+This image prepares an Ubuntu 24.04 Fly Machine for hosting the Panel application runtime.
+It includes persistent /data storage, Node.js, Python, PHP 8.3, Composer 2, MariaDB,
+Redis, NGINX and PHP-FPM. Services run under Supervisor, not systemd.
+
+IMPORTANT: This is not a privileged KVM VPS. The image does not provide a host Docker
+daemon or systemd. Installing Docker packages inside this container cannot grant the
+missing host/kernel capabilities. Therefore do not install Wings or claim game-server
+hosting on this Fly Machine unless a real Docker daemon and test container are verified.
+
+Pterodactyl 2.0 Panel requirements are PHP 8.3/8.4, Composer 2, MariaDB 10.11/11 or
+MySQL 8/9, Redis, a web server, queue worker and scheduler. This image includes the
+runtime components, but the current Telegram installer path must still be validated
+against the exact Panel release before production use.
+
+Pelican Panel installation is NOT implemented in the included Telegram installer.
+The machine image provides common runtime prerequisites only; it does not make the
+current bot Pelican-compatible automatically.
+
+Wings should be installed on a conventional supported Linux host with systemd and
+Docker-capable virtualization (KVM recommended). See official docs:
+https://docs.pterodactyl.io/v2/panel/requirements
+https://docs.pterodactyl.io/v2/wings/installing
+https://pelican.dev/docs/
+
+
+Updated integration boundary (2026-12-10): the Telegram installer now offers a Pelican option for conventional systemd VPS hosts and invokes Pelican's official production installer. The Fly Machine image remains a Panel-runtime target only; it is not a Wings node. The Telegram bot's Pelican path is not wired to install Wings on the Fly Machine.
