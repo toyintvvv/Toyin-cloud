@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p /run/sshd /root/.ssh /data /data/workspace
+mkdir -p /run/sshd /run/mysqld /run/redis /root/.ssh /data /data/workspace /data/mysql /data/redis
+chown -R mysql:mysql /run/mysqld /data/mysql
+chown -R redis:redis /run/redis /data/redis
+if [[ ! -d /data/mysql/mysql ]]; then
+  echo "Initializing persistent MariaDB data directory..."
+  mariadb-install-db --user=mysql --datadir=/data/mysql --skip-test-db >/dev/null
+fi
 chmod 700 /root/.ssh
 if [[ -z "${SSH_AUTHORIZED_KEY:-}" ]]; then
   echo "SSH_AUTHORIZED_KEY is required; refusing to start without a customer key." >&2
