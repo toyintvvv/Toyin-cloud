@@ -1,4 +1,4 @@
-name: Publish Ubuntu VPS SSH image
+name: Build and Publish M-Toyin VPS Image
 
 on:
   push:
@@ -8,19 +8,36 @@ on:
     paths:
       - "vps-image/**"
       - ".github/workflows/publish-vps-image.yml"
+
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: publish-vps-image
+  cancel-in-progress: false
+
 jobs:
   build:
+    name: Build Ubuntu 24.04 VPS Image
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate image files
+        run: |
+          set -e
+
+          test -f vps-image/Dockerfile
+          test -f vps-image/entrypoint.sh
+          test -f vps-image/supervisord.conf
+
+          echo "All required VPS image files found."
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -32,15 +49,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare image name
+      - name: Set lowercase image name
+        id: image
         run: |
-          echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/m-toyin-ubuntu-vps" >> "$GITHUB_ENV"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/m-toyin-ubuntu-vps" >> "$GITHUB_OUTPUT"
 
-      - name: Build and publish Ubuntu VPS image
+      - name: Build and publish VPS image
         uses: docker/build-push-action@v6
         with:
           context: ./vps-image
+          file: ./vps-image/Dockerfile
+          platforms: linux/amd64
           push: true
+          pull: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/m-toyin-ubuntu-vps:latest
-            ghcr.io/${{ github.repository_owner }}/m-toyin-ubuntu-vps:sha-${{ github.sha }}
+            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Report published image
+        run: |
+          echo "VPS image successfully published."
+          echo "Image: ${{ steps.image.outputs.name }}:latest"
