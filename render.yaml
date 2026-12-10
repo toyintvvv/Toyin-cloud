@@ -17,6 +17,10 @@ services:
         value: 3000
       - key: SQLITE_PATH
         value: /data/data.sqlite
+      - key: DATA_DIR
+        value: /data
+      - key: REQUIRE_PERSISTENT_DATA
+        value: "true"
       - key: APP_NAME
         value: M•Toyin Cloud
       - key: OWNER_EMAIL

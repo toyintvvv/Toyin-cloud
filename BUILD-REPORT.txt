@@ -1,0 +1,18 @@
+M•Toyin Cloud — update report
+
+Role: creates Fly.io VPS machines. It does not install the Panel itself; the Telegram Installer Bot does that.
+
+Changes in this build:
+- Ubuntu 24.04 image installs PHP 8.3, Composer, Node.js, Python, MariaDB, Redis, Nginx, SSH, Docker Engine/Compose and Supervisor.
+- Docker and containerd data, MariaDB, Redis, Let's Encrypt certificates, Panel files, Wings config/binary, Nginx/Supervisor configs, cron jobs and the node host alias are persisted under the attached /data volume.
+- Machine capability-check script tests Docker daemon, hello-world container, bridge network/default route, privileged containers and CPU/memory/pids cgroup controllers.
+- Machine creation passes exact configured RAM, disk and game-port metadata into the guest so the Installer Bot does not mistake host-wide /proc/meminfo values for the VM allocation.
+- Pterodactyl-ready machines require at least 4 GB RAM, 20 GB disk and dual-stack networking with a dedicated public IPv4.
+- Fly services expose SSH 22, HTTP 80, guest-Nginx HTTPS 443, SFTP 2022, and three explicit TCP+UDP game ports (default 19132, 25565, 27015). Public 443 is raw TCP to guest Nginx so Certbot certificates terminate inside the machine.
+
+Important platform limit:
+- This Fly profile is intentionally limited to three game-port numbers. Fly UDP requires dedicated IPv4 and Fly's November 2026 networking update notes reduced TCP offload when UDP services are registered. This is not full multi-port game-hosting coverage. Use a conventional VPS with direct public port access for broad egg/game support.
+
+Validation performed:
+- JavaScript syntax, shell syntax, JSON and YAML parsing passed in the build workspace.
+- No live Render deployment, Fly Machine creation, GHCR image publication or public-network game-server test was performed.

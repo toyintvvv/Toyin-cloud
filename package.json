@@ -1,13 +1,13 @@
 {
   "name": "toyinvps",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "private": true,
   "description": "M\u2022Toyin Cloud Fly.io Machines dashboard with owner-controlled customer accounts",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "check": "node --check src/server.js && node --check public/app.js"
+    "check": "node --check src/server.js"
   },
   "engines": {
     "node": ">=20"

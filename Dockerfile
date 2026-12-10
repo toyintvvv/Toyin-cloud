@@ -16,10 +16,11 @@ RUN npm install --omit=dev --no-audit --no-fund
 COPY src ./src
 COPY public ./public
 COPY README.md ./
+COPY entrypoint.sh ./entrypoint.sh
 
-RUN mkdir -p /data && chown -R node:node /app /data && apt-get purge -y --auto-remove python3 make g++ && rm -rf /var/lib/apt/lists/*
+RUN chmod +x ./entrypoint.sh && mkdir -p /data && chown -R node:node /app /data && apt-get purge -y --auto-remove python3 make g++ && rm -rf /var/lib/apt/lists/*
 
 VOLUME ["/data"]
 EXPOSE 3000
-USER node
-CMD ["npm", "start"]
+USER root
+ENTRYPOINT ["/app/entrypoint.sh"]

@@ -1,28 +1,22 @@
-TOYIN CLOUD MACHINE — PANEL COMPATIBILITY
+M•TOYIN CLOUD MACHINE — PANEL AND WINGS COMPATIBILITY
 
-This image prepares an Ubuntu 24.04 Fly Machine for hosting the Panel application runtime.
-It includes persistent /data storage, Node.js, Python, PHP 8.3, Composer 2, MariaDB,
-Redis, NGINX and PHP-FPM. Services run under Supervisor, not systemd.
+Image: Ubuntu 24.04 Fly Machine microVM, guest root over SSH, persistent Fly Volume at /data.
 
-IMPORTANT: This is not a privileged KVM VPS. The image does not provide a host Docker
-daemon or systemd. Installing Docker packages inside this container cannot grant the
-missing host/kernel capabilities. Therefore do not install Wings or claim game-server
-hosting on this Fly Machine unless a real Docker daemon and test container are verified.
+The image includes PHP 8.3, Composer 2, MariaDB, Redis, NGINX, PHP-FPM, cron, Python, Node.js 22 and the Docker Engine (dockerd + Docker CLI + Compose plugin). Services run under Supervisor because this image does not boot a conventional systemd PID 1. Docker data, MariaDB, Redis, Panel files and game-server volumes are placed under /data where configured.
 
-Pterodactyl 2.0 Panel requirements are PHP 8.3/8.4, Composer 2, MariaDB 10.11/11 or
-MySQL 8/9, Redis, a web server, queue worker and scheduler. This image includes the
-runtime components, but the current Telegram installer path must still be validated
-against the exact Panel release before production use.
+The image starts dockerd under Supervisor using the cgroupfs driver and persistent /data/docker storage. The Installer Bot pins Panel v1.15.3 to retain compatibility with this build’s v1 Application API and Nest/Egg importer. This is a best-effort Docker-in-guest configuration; the running machine must still pass live daemon, hello-world container, bridge network and privileged-container checks. The image does not provide KVM or nested virtualization.
 
-Pelican Panel installation is NOT implemented in the included Telegram installer.
-The machine image provides common runtime prerequisites only; it does not make the
-current bot Pelican-compatible automatically.
+The Telegram Installer Bot can install the Pterodactyl Panel v1.15.3 and Wings v1.13.6, create an Application API key with the required permissions, create a location and node, add three explicitly mapped TCP/UDP game allocations, generate node-specific Wings configuration, run Wings under Supervisor, and import verified entries from the official Pterodactyl game-eggs and generic-eggs repositories. It verifies the Wings process, listening API port and Docker daemon. A process-level check is not a substitute for testing a real game server and the Panel-to-Wings control path.
 
-Wings should be installed on a conventional supported Linux host with systemd and
-Docker-capable virtualization (KVM recommended). See official docs:
-https://docs.pterodactyl.io/v2/panel/requirements
-https://docs.pterodactyl.io/v2/wings/installing
-https://pelican.dev/docs/
+Fly service mapping exposes SSH 22 -> guest 2222, HTTP 80, HTTPS 443 terminated by guest NGINX, internal Wings API 8080 proxied through HTTPS 443, SFTP 2022, and three explicit game ports (19132, 25565, 27015) on TCP and UDP. UDP requires a dedicated public IPv4 address; the Cloud profile therefore requires dual-stack mode. Fly announced in November 2026 that Machines registering UDP services do not receive the newer TCP checksum/segmentation offload performance improvement, so UDP game workloads may have lower TCP throughput too. Fly port ranges route multiple external ports to one internal port and cannot provide one-to-one Wings game-port mappings. The Fly profile is limited to these three game ports. Full multi-port egg coverage requires a conventional VPS with direct public port access.
 
+Fly Machines are not conventional KVM VPSs. KVM-dependent workloads, kernel modules and nested hypervisors are unavailable. Docker and Wings are conditional on the live host/kernel capabilities; the bot must stop Wings provisioning when checks fail. The Panel may still be installed independently. Catalog-listed eggs are imported only when their GitHub source URL matches the catalog repository and their egg JSON format validates; imported scripts are stored, not executed until an administrator creates a server from an egg.
 
-Updated integration boundary (2026-12-10): the Telegram installer now offers a Pelican option for conventional systemd VPS hosts and invokes Pelican's official production installer. The Fly Machine image remains a Panel-runtime target only; it is not a Wings node. The Telegram bot's Pelican path is not wired to install Wings on the Fly Machine.
+Pelican installation uses the official Pelican installer on supported conventional systemd VPS hosts. This Fly image is not certified for Pelican Wings; do not claim Pelican game-server readiness without separate live validation.
+
+References:
+https://docs.pterodactyl.io/v1/wings/installing
+https://docs.pterodactyl.io/v1/panel/requirements
+https://pelican.dev/docs/getting-started/
+https://pelican.dev/docs/wings/install/
+https://fly.io/docs/machines/api/machines-resource/
