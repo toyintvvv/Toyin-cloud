@@ -186,8 +186,8 @@ async function sendMachineReadyEmail(user, machine) {
   const sshTarget = machine.publicIp ? `ssh -p ${machine.sshPort} root@${machine.publicIp}` : `ssh -6 -p ${machine.sshPort} root@${machine.publicIpv6}`;
   await transporter.sendMail({
     from: MAIL_FROM, to: user.email, subject: `Your M•Toyin Cloud server ${machine.name} is ready`,
-    text: `Your server is ready.\n\nServer: ${machine.name}\nStatus: ${machine.state}\nOperating system: Ubuntu 24.04 container environment\nCPU: ${machine.cpu} vCPU\nMemory: ${machine.memoryMb} MB\nPersistent storage: ${machine.diskGb} GB mounted at /data\nPublic IPv4: ${machine.publicIp || 'Not allocated'}\nPublic IPv6: ${machine.publicIpv6 || 'Not allocated'}\nUsername: root\nSSH port: ${machine.sshPort}\nAuthentication: root password (retrieve securely from the dashboard) and automatically generated SSH private key\n\nSSH command:\n${sshTarget}\n\nRetrieve the generated root password from the My VPS page in your dashboard.\n\nImportant: This is an Ubuntu 24.04 container-based Fly Machine with guest-root access, not a conventional KVM VPS. systemd, kernel modules, nested virtualization, Docker daemon and Pterodactyl Wings are not guaranteed. Store important files under /data because the root filesystem is ephemeral. Fly.io bills your connected organization directly.`,
-    html: `<h2>Your M•Toyin Cloud server is ready</h2><p><b>${machine.name}</b> is running.</p><table><tr><td>OS</td><td>Ubuntu 24.04 environment</td></tr><tr><td>CPU</td><td>${machine.cpu} vCPU</td></tr><tr><td>RAM</td><td>${machine.memoryMb} MB</td></tr><tr><td>Storage</td><td>${machine.diskGb} GB at /data</td></tr><tr><td>IPv4</td><td>${machine.publicIp || 'Not allocated'}</td></tr><tr><td>IPv6</td><td>${machine.publicIpv6 || 'Not allocated'}</td></tr><tr><td>Username</td><td>root</td></tr><tr><td>SSH port</td><td>${machine.sshPort}</td></tr><tr><td>Authentication</td><td>Root password (retrieve from dashboard) and automatically generated SSH key</td></tr></table><p><code>${sshTarget}</code></p><p>Keep data in /data. This is a container-based Fly Machine, not KVM; systemd, Docker daemon and Pterodactyl Wings are not guaranteed. Fly.io bills your connected organization directly.</p>`
+    text: `Your server is ready.\n\nServer: ${machine.name}\nStatus: ${machine.state}\nOperating system: Ubuntu 24.04 Fly Machine guest\nGame ports (TCP+UDP): ${machine.gamePorts}\nCPU: ${machine.cpu} vCPU\nMemory: ${machine.memoryMb} MB\nPersistent storage: ${machine.diskGb} GB mounted at /data\nPublic IPv4: ${machine.publicIp || 'Not allocated'}\nPublic IPv6: ${machine.publicIpv6 || 'Not allocated'}\nUsername: root\nSSH port: ${machine.sshPort}\nAuthentication: root password (retrieve securely from the dashboard) and automatically generated SSH private key\n\nSSH command:\n${sshTarget}\n\nRetrieve the generated root password from the My VPS page in your dashboard.\n\nImportant: This is an Ubuntu 24.04 Fly Machine microVM with guest-root access, not a conventional KVM VPS. Docker Engine is included and starts under Supervisor; Wings is conditional on live Docker/cgroup/network checks. KVM and nested virtualization are unavailable. Store important files under /data because the root filesystem is ephemeral. Fly.io bills your connected organization directly.`,
+    html: `<h2>Your M•Toyin Cloud server is ready</h2><p><b>${machine.name}</b> is running.</p><table><tr><td>OS</td><td>Ubuntu 24.04 environment</td></tr><tr><td>CPU</td><td>${machine.cpu} vCPU</td></tr><tr><td>RAM</td><td>${machine.memoryMb} MB</td></tr><tr><td>Storage</td><td>${machine.diskGb} GB at /data</td></tr><tr><td>IPv4</td><td>${machine.publicIp || 'Not allocated'}</td></tr><tr><td>IPv6</td><td>${machine.publicIpv6 || 'Not allocated'}</td></tr><tr><td>Username</td><td>root</td></tr><tr><td>SSH port</td><td>${machine.sshPort}</td></tr><tr><td>Game allocations</td><td>TCP/UDP ${machine.gamePorts}</td></tr><tr><td>Authentication</td><td>Root password (retrieve from dashboard) and automatically generated SSH key</td></tr></table><p><code>${sshTarget}</code></p><p>Keep data in /data. This is a Fly Machine microVM, not a KVM VPS. Docker Engine is included; Wings is enabled only if live compatibility checks pass. KVM and nested virtualization are unavailable. Fly.io bills your connected organization directly.</p>`
   });
   return true;
 }
@@ -213,7 +213,7 @@ app.get('/api/machines',auth,async(req,res)=>{
         }
         const updated={...m,state:live.state||m.state,region:live.region||m.region,
           cpu:guest.cpus||m.cpu,cpu_kind:guest.cpu_kind||m.cpu_kind,
-          memory_mb:guest.memory_mb||m.memory_mb,disk_gb:actualDiskGb,volume_state:volumeState,
+          memory_mb:guest.memory_mb||m.memory_mb,disk_gb:actualDiskGb,volume_state:volumeState,game_ports:String(process.env.GAME_PORTS||'19132,25565,27015'),
           key_available:!!m.private_key_enc,key_file_name:m.key_file_name||`${m.machine_name}.pem`};
         const {private_key_enc,root_password_enc,...publicUpdated}=updated;
         result.push(publicUpdated);
@@ -236,12 +236,20 @@ app.post('/api/machines',auth,async(req,res)=>{
     if(count>=maxMachines)return res.status(400).json({error:`Your account limit is ${maxMachines} machines.`});
     if(!/^[a-z][a-z0-9-]{2,25}$/.test(name||''))return res.status(400).json({error:'Server name must be 3–26 lowercase letters/numbers/hyphens and start with a letter.'});
     if(!['ams','lhr','fra','iad','ord','sjc','sea','syd','nrt','sin','bom','jnb','gru'].includes(region))return res.status(400).json({error:'Choose a supported region.'});
-    if(![1,2,4,8,16].includes(cpus)||cpus>maxCpu||!Number.isInteger(mem)||mem<256||mem>maxMem||!['shared','performance'].includes(kind)||!Number.isInteger(diskGb)||diskGb<1||diskGb>maxDisk)return res.status(400).json({error:'Choose resources within the configured account limits (up to 128 GB RAM and 500 GB disk).'});
+    if(![1,2,4,8,16].includes(cpus)||cpus>maxCpu||!Number.isInteger(mem)||mem<4096||mem>maxMem||!['shared','performance'].includes(kind)||!Number.isInteger(diskGb)||diskGb<20||diskGb>maxDisk)return res.status(400).json({error:'Pterodactyl-ready machines require at least 4 GB RAM and 20 GB disk (maximum 128 GB RAM and 500 GB disk).'});
     if(mem>16384 && kind!=='performance')return res.status(400).json({error:'More than 16 GB RAM requires Performance CPU on Fly.io.'});
     if(kind==='performance' && mem>cpus*8192)return res.status(400).json({error:`${mem/1024} GB RAM requires at least ${Math.ceil(mem/8192)} Performance vCPUs on Fly.io. Select the matching vCPU tier.`});
-    if(!['dual','ipv6'].includes(ipModeValue))return res.status(400).json({error:'Choose IPv4 + IPv6 or IPv6-only networking.'});
+    if(ipModeValue!=='dual')return res.status(400).json({error:'This Pterodactyl-ready machine profile requires IPv4 + IPv6 networking with a dedicated public IPv4 address for UDP game traffic.'});
     if(!Number.isInteger(days)||days<1||days>3650)return res.status(400).json({error:'Lifespan must be between 1 and 3650 days.'});
     if(confirmBilling!=='yes' || (ipModeValue==='dual' && confirmIpv4!=='yes'))return res.status(400).json({error:'Confirm Fly.io billing and any applicable public IPv4 charges.'});
+    // Fly port ranges all route to one internal port; they are NOT one-to-one
+    // mappings for Wings allocations. Expose explicit same-number TCP/UDP ports.
+    const gamePortParts=String(process.env.GAME_PORTS||'19132,25565,27015').split(',').map(x=>x.trim());
+    if(!gamePortParts.length||gamePortParts.some(x=>!/^\d+$/.test(x))) return res.status(400).json({error:'GAME_PORTS must be a comma-separated list of numeric ports.'});
+    const gamePorts=gamePortParts.map(Number);
+    if(gamePorts.length>3||gamePorts.some(p=>!Number.isInteger(p)||p<1025||p>65535)||new Set(gamePorts).size!==gamePorts.length) return res.status(400).json({error:'GAME_PORTS must contain 1–3 unique ports between 1025 and 65535.'});
+    const gamePortServices=gamePorts.flatMap(port=>[{protocol:'tcp',internal_port:port,ports:[{port}]},{protocol:'udp',internal_port:port,ports:[{port}]}]);
+    if(gamePortServices.length+4>10) return res.status(400).json({error:'This Toyin Fly profile allows at most three game ports alongside its four management mappings.'});
     const credentials=generateSshCredentials(name);
     const rootPassword=generateRootPassword();
     appName=`mtc${req.user.id}${crypto.randomBytes(4).toString('hex')}`.slice(0,30);
@@ -261,7 +269,7 @@ app.post('/api/machines',auth,async(req,res)=>{
     if(!volumeId) throw new Error('Fly.io did not return a volume ID. The incomplete app was rolled back.');
     const machinePayload={
       name,region,skip_launch:false,
-      config:{image:vpsImage,env:{SSH_AUTHORIZED_KEY:credentials.publicKey,SSH_ROOT_PASSWORD:rootPassword,VPS_SERVER_NAME:name},guest:{cpu_kind:kind,cpus,memory_mb:mem},mounts:[{volume:volumeId,path:'/data'}],services:[{protocol:'tcp',internal_port:2222,ports:[{port:22}]},{protocol:'tcp',internal_port:8080,ports:[{port:8080}]},{protocol:'tcp',internal_port:80,ports:[{port:80,handlers:['http']}]},{protocol:'tcp',internal_port:443,ports:[{port:443,handlers:['tls','http']}]}],restart:{policy:'always'}}
+      config:{image:vpsImage,env:{SSH_AUTHORIZED_KEY:credentials.publicKey,SSH_ROOT_PASSWORD:rootPassword,VPS_SERVER_NAME:name,TOYIN_VPS_MEMORY_MB:String(mem),TOYIN_VPS_DISK_GB:String(diskGb),TOYIN_VPS_CPU_COUNT:String(cpus),TOYIN_VPS_GAME_PORTS:gamePorts.join(','),TOYIN_VPS_IP_MODE:ipModeValue},guest:{cpu_kind:kind,cpus,memory_mb:mem},mounts:[{volume:volumeId,path:'/data'}],services:[{protocol:'tcp',internal_port:2222,ports:[{port:22}]},{protocol:'tcp',internal_port:2022,ports:[{port:2022}]},{protocol:'tcp',internal_port:80,ports:[{port:80,handlers:['http'],force_https:false}]},{protocol:'tcp',internal_port:443,ports:[{port:443}]},...gamePortServices],restart:{policy:'always'}}
     };
     // Fly may have no free host capacity for a large Machine on the host that
     // owns the newly-created volume. Retry only this explicit capacity failure;
@@ -290,7 +298,7 @@ app.post('/api/machines',auth,async(req,res)=>{
     await waitForSshBanner(sshHost,22);
     const sshPort=22, state=live.state||'started'; // Public Fly TCP port 22 maps to guest sshd port 2222.
     const keyFileName=`${name}.pem`, expiresAt=new Date(Date.now()+days*86400000).toISOString();
-    const result={id:machineId,appName,name,region,state,publicIp,publicIpv6,ipMode:ipModeValue,lifespanDays:days,expiresAt,username:'root',rootPassword,sshPort,sshCommand:`ssh ${publicIp?'':'-6 '}-p ${sshPort} root@${sshHost}`,keyFileName,privateKeyAvailable:true,cpu:cpus,cpuKind:kind,memoryMb:mem,diskGb,volumeId,os:'Ubuntu 24.04'};
+    const result={id:machineId,appName,name,region,state,publicIp,publicIpv6,ipMode:ipModeValue,lifespanDays:days,expiresAt,username:'root',rootPassword,sshPort,sshCommand:`ssh ${publicIp?'':'-6 '}-p ${sshPort} root@${sshHost}`,keyFileName,privateKeyAvailable:true,cpu:cpus,cpuKind:kind,memoryMb:mem,diskGb,volumeId,gamePorts:gamePorts.join(", "),os:'Ubuntu 24.04'};
     const inserted=db.prepare('INSERT INTO machines(user_id,app_name,machine_id,machine_name,region,state,public_ip,public_ipv6,volume_id,cpu,cpu_kind,memory_mb,disk_gb,ssh_port,private_key_enc,key_file_name,root_password_enc,ip_mode,lifespan_days,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(req.user.id,appName,machineId,name,region,state,publicIp,publicIpv6,volumeId,cpus,kind,mem,diskGb,sshPort,encrypt(credentials.privateKey),keyFileName,encrypt(rootPassword),ipModeValue,days,expiresAt);
     result.recordId=Number(inserted.lastInsertRowid);
     let emailSent=false;
