@@ -12,7 +12,7 @@ const nodemailer = require('nodemailer');
 const net = require('node:net');
 
 const fs = require('node:fs');
-const required = ['FLY_TOKEN_ENCRYPTION_KEY', 'OWNER_EMAIL', 'OWNER_USERNAME', 'OWNER_PASSWORD'];
+const required = ['FLY_TOKEN_ENCRYPTION_KEY'];
 for (const key of required) if (!process.env[key]) { console.error(`FATAL: Missing required environment variable ${key}. Configure it in Railway Variables before deployment.`); process.exit(1); }
 if (!/^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{64})$/.test(process.env.FLY_TOKEN_ENCRYPTION_KEY)) { console.error('FATAL: FLY_TOKEN_ENCRYPTION_KEY must be 32 hex characters (legacy AES-128) or 64 hex characters (AES-256). Keep the existing value unchanged when upgrading.'); process.exit(1); }
 const sessionSecret = String(process.env.SESSION_SECRET || process.env.JWT_SECRET || '');
@@ -107,19 +107,19 @@ for (const [name, ddl] of Object.entries({
 if (!machineColumns.has('order_id')) db.exec('ALTER TABLE machines ADD COLUMN order_id TEXT');
 if (dbPath !== ':memory:') {
   const marker = path.join(dataDir, '.m-toyin-cloud-initialized');
-  if (!fs.existsSync(marker)) fs.writeFileSync(marker, `initialized=${new Date().toISOString()}\\n`, { mode: 0o600, flag: 'wx' });
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, `initialized=${new Date().toISOString()}\n`, { mode: 0o600, flag: 'wx' });
 }
-// Bootstrap the owner from environment variables. The configured credentials are
-// authoritative on each start, so public registration can never claim the owner account.
+// Bootstrap an owner only on a fresh database. Existing owner credentials stay in the database
+// and are never reset or revalidated against deployment variables on subsequent starts.
 async function bootstrapOwner() {
-  const email = String(process.env.OWNER_EMAIL).trim().toLowerCase();
-  const username = String(process.env.OWNER_USERNAME).trim();
-  const password = String(process.env.OWNER_PASSWORD);
-  if (!/^\\S+@\\S+\\.\\S+$/.test(email)) throw new Error('OWNER_EMAIL must be a valid email address.');
+  // Existing owner accounts are authoritative; bootstrap variables are not needed on upgrades.
+  if (db.prepare("SELECT id FROM users WHERE role='owner' ORDER BY id LIMIT 1").get()) return;
+  const email = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
+  const username = String(process.env.OWNER_USERNAME || '').trim();
+  const password = String(process.env.OWNER_PASSWORD || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('OWNER_EMAIL must be a valid email address (example: admin@example.com).');
   if (!/^[-_a-zA-Z0-9]{3,32}$/.test(username)) throw new Error('OWNER_USERNAME must be 3–32 letters, numbers, _ or -.');
   if (password.length < 12) throw new Error('OWNER_PASSWORD must be at least 12 characters.');
-  // Idempotent: never reset an existing owner's password during deployment.
-  if (db.prepare("SELECT id FROM users WHERE role='owner' ORDER BY id LIMIT 1").get()) return;
   const emailMatch = db.prepare('SELECT id FROM users WHERE lower(email)=?').get(email);
   if (emailMatch) throw new Error('OWNER_EMAIL already belongs to a non-owner account; resolve this conflict before bootstrapping.');
   if (db.prepare('SELECT id FROM users WHERE lower(username)=?').get(username.toLowerCase())) throw new Error('OWNER_USERNAME is already in use.');
@@ -493,7 +493,7 @@ async function telegramCall(method, body) {
 async function sendOwnerMachineReadyTelegram(customer, machine) {
   const token=String(process.env.BOT_TOKEN||'').trim();
   const ownerId=String(process.env.OWNER_ID||'').trim();
-  if(!token || !/^\\d+$/.test(ownerId)) {
+  if(!token || !/^\d+$/.test(ownerId)) {
     console.warn('Owner VPS notification skipped: configure BOT_TOKEN and numeric OWNER_ID.');
     return false;
   }
@@ -520,7 +520,7 @@ async function sendOwnerMachineReadyTelegram(customer, machine) {
     `ssh root@${sshHost} -p ${machine.sshPort||22}`,
     '',
     '⚠️ Change your password after the first login. Customer credentials are also available under My Products.'
-  ].join('\\n');
+  ].join('\n');
   await telegramCall('sendMessage',{chat_id:ownerId,text:message,disable_web_page_preview:true});
   return true;
 }
@@ -664,7 +664,7 @@ bootstrapOwner().then(()=>{
       const integrity=verified.pragma('integrity_check',{simple:true});
       verified.close();
       if(integrity!=='ok') throw new Error(`SQLite integrity_check failed: ${integrity}`);
-      const backups=fs.readdirSync(backupDir).filter(name=>/^data-.*\\.sqlite$/.test(name)).sort().reverse();
+      const backups=fs.readdirSync(backupDir).filter(name=>/^data-.*\.sqlite$/.test(name)).sort().reverse();
       for(const old of backups.slice(14)) fs.rmSync(path.join(backupDir,old),{force:true});
       console.log(`Verified automatic database backup: ${target}`);
     } catch(error) { console.error('Automatic database backup failed:',error.message); }
