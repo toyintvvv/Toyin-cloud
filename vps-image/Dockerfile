@@ -34,8 +34,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && printf '\nsession.upload_progress.enabled = Off\n' >/etc/php/8.3/cli/conf.d/99-toyin-security.ini \
     && rm -rf /var/lib/apt/lists/*
 
-# Install the real Docker Engine in the guest. Select iptables-legacy because
-# Fly Machine deployments can fail while iptables-nft initializes Docker NAT.
+# Install the real Docker Engine in the guest. Fly Machines do not expose the
+# guest CAP_NET_ADMIN needed for Docker bridge/NAT firewall rules, so dockerd
+# is configured without bridge networking and Wings uses host networking.
 # Wings requires a working daemon,
 # not merely the Docker CLI. It is launched under Supervisor because Fly Machines
 # do not boot a conventional systemd PID 1.
@@ -68,6 +69,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 COPY supervisord.conf /etc/supervisor/supervisord.conf
 COPY entrypoint.sh /usr/local/sbin/mtc-vps-entrypoint
 COPY capability-check.sh /usr/local/bin/toyin-capability-check
-RUN chmod 0755 /usr/local/sbin/mtc-vps-entrypoint /usr/local/bin/toyin-capability-check
+COPY wings-wrapper.sh /usr/local/sbin/toyin-wings-wrapper
+RUN chmod 0755 /usr/local/sbin/mtc-vps-entrypoint /usr/local/bin/toyin-capability-check /usr/local/sbin/toyin-wings-wrapper
 EXPOSE 2222 80 443 2022 8080 19132/tcp 19132/udp 25565/tcp 25565/udp 27015/tcp 27015/udp
 ENTRYPOINT ["/usr/bin/tini","--","/usr/local/sbin/mtc-vps-entrypoint"]

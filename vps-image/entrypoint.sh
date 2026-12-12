@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p /run/sshd /run/mysqld /run/redis /run/docker /root/.ssh /data /data/workspace /data/mysql /data/redis /data/docker /data/containerd /data/letsencrypt /data/bin /data/supervisor /data/nginx /data/cron /data/pterodactyl
-# Report the selected packet-filter backend in Fly Machine logs. Docker needs
-# working host firewall permissions for bridge networking and published ports.
-echo "Docker packet-filter backend: $(iptables --version 2>&1 || true)"
-echo "Docker IPv6 packet-filter backend: $(ip6tables --version 2>&1 || true)"
+# Fly Machines do not grant the guest CAP_NET_ADMIN needed for Docker bridge/NAT
+# rules. Docker therefore runs without its bridge and Wings is forced to host
+# networking. Fly's service table publishes the selected TCP/UDP game ports.
+echo "Docker networking mode: host (bridge/NAT disabled; Fly port mappings provide ingress)"
+echo "iptables backend (diagnostic only): $(iptables --version 2>&1 || true)"
 chown -R mysql:mysql /run/mysqld /data/mysql
 chown -R redis:redis /run/redis /data/redis
 if [[ ! -L /var/lib/containerd ]]; then rm -rf /var/lib/containerd; ln -s /data/containerd /var/lib/containerd; fi
 if [[ ! -L /etc/letsencrypt ]]; then if [[ -d /etc/letsencrypt ]]; then cp -a /etc/letsencrypt/. /data/letsencrypt/ 2>/dev/null || true; rm -rf /etc/letsencrypt; fi; ln -s /data/letsencrypt /etc/letsencrypt; fi
 mkdir -p /etc/pterodactyl /etc/nginx/sites-enabled /etc/supervisor/conf.d /etc/cron.d
 [[ -f /data/wings/config.yml ]] && ln -sfn /data/wings/config.yml /etc/pterodactyl/config.yml
-[[ -f /data/bin/wings ]] && install -m 755 /data/bin/wings /usr/local/bin/wings
+if [[ -f /data/bin/wings ]]; then
+  install -m 755 /data/bin/wings /usr/local/bin/wings-real
+  install -m 755 /usr/local/sbin/toyin-wings-wrapper /usr/local/bin/wings
+fi
 [[ -f /data/nginx/pterodactyl.conf ]] && ln -sfn /data/nginx/pterodactyl.conf /etc/nginx/sites-enabled/pterodactyl.conf
 [[ -f /data/supervisor/wings.conf ]] && ln -sfn /data/supervisor/wings.conf /etc/supervisor/conf.d/wings.conf
 [[ -f /data/supervisor/pteroq.conf ]] && ln -sfn /data/supervisor/pteroq.conf /etc/supervisor/conf.d/pteroq.conf

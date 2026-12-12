@@ -14,17 +14,17 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   echo "DOCKER_DAEMON=yes"
   docker info --format 'DOCKER_CGROUP_DRIVER={{.CgroupDriver}} DOCKER_CGROUP_VERSION={{.CgroupVersion}}' 2>/dev/null
   docker run --rm hello-world >/dev/null 2>&1 && echo "DOCKER_RUN=yes" || echo "DOCKER_RUN=no"
-  PROBE_NET="toyin-capability-probe-$$"
-  docker network create "$PROBE_NET" >/dev/null 2>&1 && echo "DOCKER_NETWORK=yes" || echo "DOCKER_NETWORK=no"
-  docker run --rm --network "$PROBE_NET" alpine:latest sh -c 'awk "NR>1 && \$2==\"00000000\" {ok=1} END {exit !ok}" /proc/net/route' >/dev/null 2>&1 && echo "DOCKER_BRIDGE=yes" || echo "DOCKER_BRIDGE=no"
-  docker network rm "$PROBE_NET" >/dev/null 2>&1
-  docker run --rm --privileged alpine:latest sh -c 'true' >/dev/null 2>&1 && echo "DOCKER_PRIVILEGED=yes" || echo "DOCKER_PRIVILEGED=no"
+  docker network inspect host >/dev/null 2>&1 && echo "DOCKER_NETWORK=yes" || echo "DOCKER_NETWORK=no"
+  docker run --rm --network host alpine:3.20 sh -c 'test -r /proc/net/route && grep -q 00000000 /proc/net/route' >/dev/null 2>&1 && echo "DOCKER_HOST_NETWORK=yes" || echo "DOCKER_HOST_NETWORK=no"
+  echo "DOCKER_BRIDGE=not_required_host_mode"
+  docker run --rm --privileged alpine:3.20 sh -c 'true' >/dev/null 2>&1 && echo "DOCKER_PRIVILEGED=yes" || echo "DOCKER_PRIVILEGED=no"
 else
   echo "DOCKER_DAEMON=no"
   echo "DOCKER_RUN=no"
   echo "DOCKER_NETWORK=no"
   echo "DOCKER_PRIVILEGED=no"
-  echo "DOCKER_BRIDGE=no"
+  echo "DOCKER_BRIDGE=not_available"
+  echo "DOCKER_HOST_NETWORK=no"
 fi
 CGROUP_CONTROLLERS=$(cat /sys/fs/cgroup/cgroup.controllers 2>/dev/null)
 echo "CGROUP_V2=$([ -f /sys/fs/cgroup/cgroup.controllers ] && echo yes || echo no)"
