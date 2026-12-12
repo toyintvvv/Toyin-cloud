@@ -1,0 +1,21 @@
+MOUNTINFO STARTUP HOTFIX
+
+The Render crash was caused by src/server.js parsing /proc/self/mountinfo with
+line.split(' ')[4].replace(...). Empty lines or repeated whitespace could make
+that field undefined and crash Node with:
+TypeError: Cannot read properties of undefined (reading 'replace')
+
+The parser now:
+- ignores blank and malformed mountinfo lines;
+- splits fields using a whitespace regular expression;
+- decodes Linux octal escapes in mount paths;
+- normalizes mount paths before comparing DATA_DIR;
+- reports a clear persistent-volume verification error instead of crashing.
+
+For Render, keep the persistent disk mounted at /data and keep:
+DATA_DIR=/data
+SQLITE_PATH=/data/data.sqlite
+REQUIRE_PERSISTENT_DATA=true
+
+This hotfix fixes the startup exception. A successful deployment still requires
+the persistent disk to be attached in the Render service settings.

@@ -211,7 +211,7 @@ The machine image installs Docker Engine and starts it under Supervisor with `/d
 - `REQUIRE_PERSISTENT_DATA=true`
 - `SESSION_SECRET` — at least 32 random characters; preserve it between deployments. `JWT_SECRET` is accepted as a backward-compatible alias.
 - `FLY_TOKEN_ENCRYPTION_KEY` — new installs: `openssl rand -hex 32` (64 hex characters). For an existing deployment, keep its exact current key, even if it is the older 32-character format.
-- `OWNER_EMAIL`, `OWNER_USERNAME`, `OWNER_PASSWORD` — used only to create the owner account when the database has no owner. Existing owner passwords are not reset at startup.
+- `OWNER_EMAIL`, `OWNER_USERNAME`, `OWNER_PASSWORD` — used only to create the owner account when the database has no owner. `OWNER_EMAIL` must be a real email-shaped value such as `admin@example.com`; trim surrounding spaces. Existing owner accounts are loaded from the persistent database and do not require these bootstrap values again. Existing owner passwords are never reset at startup.
 
 Optional variables are documented in `.env.example`: `APP_NAME`, `LOG_LEVEL`, `FLY_API_URL`, `FLY_GRAPHQL_URL`, `FLY_ORG_SLUG`, machine resource maxima, `VPS_IMAGE`, `GAME_PORTS`, SMTP and Telegram bot settings. Each customer still connects their own Fly.io token in the dashboard; do not set a shared customer token in Railway variables.
 

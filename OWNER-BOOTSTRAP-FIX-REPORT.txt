@@ -1,0 +1,32 @@
+M•TOYIN CLOUD — OWNER BOOTSTRAP AND PROJECT CHECK REPORT
+
+FIXES
+1. Corrected OWNER_EMAIL validation. The previous JavaScript regex was double-escaped and rejected ordinary valid addresses such as admin@example.com.
+2. Owner bootstrap variables are now checked only when the persistent database has no owner account. Existing owner accounts are not blocked by stale/missing bootstrap variables and their password is never reset during deployment.
+3. Corrected Telegram OWNER_ID numeric validation. The previous double-escaped digit regex prevented normal numeric Telegram IDs from passing validation.
+4. Corrected Telegram notification line joining so the owner receives a properly formatted multi-line VPS-ready message, rather than literal backslash-n characters.
+5. Corrected automatic backup filename matching so old timestamped SQLite backups are recognized and retention cleanup works.
+6. Corrected the initialization marker newline.
+7. Fixed the GitHub Actions validation workflow: it no longer runs `npm ci` without a package-lock file. It runs direct syntax checks that do not need dependency installation.
+8. Updated README owner bootstrap notes.
+
+CHECKS PASSED
+- node --check src/server.js
+- node --check public/app.js
+- node --check scripts/backup-db.js
+- bash -n entrypoint.sh
+- bash -n vps-image/entrypoint.sh
+- bash -n vps-image/capability-check.sh
+- package.json and railway.json JSON parsing
+- render.yaml, docker-compose.yml and GitHub workflow YAML parsing
+- OWNER_EMAIL regex accepts admin@example.com and rejects malformed values (isolated regex check)
+- OWNER_ID regex accepts numeric Telegram IDs and rejects non-numeric values (isolated regex check)
+- ZIP archive integrity (checked after packaging)
+
+NOT LIVE-TESTED
+- Full application boot with installed npm dependencies: npm install timed out in this environment.
+- Live Render deployment, Telegram delivery, Fly.io API, actual Fly Machine provisioning, guest Docker daemon, Wings, or game/bot container startup.
+- No claim is made that unsupported Fly.io nested Docker/cgroup capabilities work without those live tests.
+
+DEPLOYMENT NOTE
+Keep the existing Render persistent disk mounted at /data and preserve JWT_SECRET/SESSION_SECRET and FLY_TOKEN_ENCRYPTION_KEY. Do not delete or recreate the database. For a first-time database, set OWNER_EMAIL to a valid address, OWNER_USERNAME to 3–32 letters/numbers/_/-, and OWNER_PASSWORD to at least 12 characters.

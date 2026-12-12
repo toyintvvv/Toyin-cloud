@@ -43,3 +43,12 @@ Not performed / cannot be certified from this offline workspace:
 
 Do not describe unperformed live tests as passed. Before production, attach /data in Railway, preserve the existing encryption key and volume, deploy, then run the guest capability check and a real game-server/Panel-to-Wings test.
 \nTelegram owner VPS-ready DM: implemented in source; requires live BOT_TOKEN and OWNER_ID to verify delivery. Each successful machine gets a persistent ORD-XXXXXXXX order reference. Live Telegram delivery not tested in this build environment.\n
+2026-12-12 HOTFIX — Render/Railway persistent-volume startup
+- Fixed src/server.js mountinfo parsing. The previous implementation used
+  line.split(' ')[4].replace(...), which crashed with TypeError when an empty,
+  malformed, or irregularly spaced mountinfo line produced no fifth field.
+- The new parser skips empty/malformed lines, splits on arbitrary whitespace,
+  decodes Linux mount-path octal escapes, normalizes paths, and emits a clear
+  fatal error if mountinfo cannot be read or DATA_DIR is not a mountpoint.
+- This addresses the exact startup exception shown in the Render logs. It does
+  not by itself verify a live Render deployment or prove the volume is attached.
