@@ -52,3 +52,16 @@ Do not describe unperformed live tests as passed. Before production, attach /dat
   fatal error if mountinfo cannot be read or DATA_DIR is not a mountpoint.
 - This addresses the exact startup exception shown in the Render logs. It does
   not by itself verify a live Render deployment or prove the volume is attached.
+
+
+2026-12-12 CI startup-test correction
+- The previous workflow launched the VPS image without SSH_AUTHORIZED_KEY or
+  SSH_ROOT_PASSWORD, although the image entrypoint intentionally refuses to
+  start without both credentials.
+- The test also ran nested dockerd in an unprivileged CI container, causing
+  dockerd to exit repeatedly and making the startup test fail.
+- Updated the workflow to generate temporary Ed25519 SSH credentials, start
+  the test container with --privileged (GitHub runner test only), wait for
+  sshd and Docker daemon readiness, and print Supervisor diagnostics on error.
+- The CI privilege flag is not applied to Fly Machines and does not prove that
+  Docker/Wings will work on Fly. That still requires a real Fly Machine test.
