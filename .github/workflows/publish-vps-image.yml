@@ -32,13 +32,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check required files
+      - name: Validate image files
         run: |
           set -euo pipefail
-
-          test -f vps-image/Dockerfile
-          test -f vps-image/entrypoint.sh
-          test -f vps-image/supervisord.conf
 
           test -s vps-image/Dockerfile
           test -s vps-image/entrypoint.sh
@@ -46,7 +42,7 @@ jobs:
 
           bash -n vps-image/entrypoint.sh
 
-          echo "VPS image files validated."
+          echo "All VPS image files validated."
 
   build-test:
     name: Build and Test Ubuntu 24.04 Image
@@ -81,60 +77,89 @@ jobs:
             -lc '
               set -e
 
-              echo "Checking Ubuntu..."
               grep -q "24.04" /etc/os-release
 
-              echo "Checking Node.js..."
               node --version
-
-              echo "Checking npm..."
               npm --version
 
-              echo "Checking Python..."
               python3 --version
-
-              echo "Checking pip..."
               python3 -m pip --version
 
-              echo "Checking Git..."
               git --version
+              curl --version
+              wget --version
 
-              echo "Checking SSH..."
               sshd -t
 
-              echo "Checking Docker..."
               docker --version
-
-              echo "Checking Docker Compose..."
               docker compose version
 
-              echo "Checking Supervisor..."
               supervisord --version
 
-              echo "All required component checks passed."
+              echo "All component checks passed."
             '
 
-      - name: Test container startup
+      - name: Generate temporary SSH test key
         run: |
           set -euo pipefail
 
+          ssh-keygen -t ed25519 \
+            -N "" \
+            -C "github-actions-vps-test" \
+            -f "$RUNNER_TEMP/vps_test_key"
+
+          echo "Temporary SSH test key generated."
+
+      - name: Test container startup
+        env:
+          SSH_AUTHORIZED_KEY: ${{ secrets.SSH_AUTHORIZED_KEY }}
+        run: |
+          set -euo pipefail
+
+          TEST_KEY="$RUNNER_TEMP/vps_test_key.pub"
+
+          # Use a temporary test key.
+          # No real customer SSH key is required.
+          SSH_KEY="$(cat "$TEST_KEY")"
+
           docker run -d \
             --name m-toyin-vps-test \
+            -e SSH_AUTHORIZED_KEY="$SSH_KEY" \
+            -p 2222:22 \
             m-toyin-vps:test
 
-          sleep 5
+          echo "Waiting for container startup..."
 
-          if [ "$(docker inspect -f '{{.State.Running}}' m-toyin-vps-test)" != "true" ]; then
-            docker logs m-toyin-vps-test
-            exit 1
-          fi
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect -f '{{.State.Running}}' m-toyin-vps-test 2>/dev/null || echo false)" != "true" ]; then
+              docker logs m-toyin-vps-test || true
+              exit 1
+            fi
 
-          docker logs m-toyin-vps-test
+            if docker exec m-toyin-vps-test \
+              bash -lc 'ss -lnt | grep -q ":22 "'; then
+              echo "SSH port is listening."
+              break
+            fi
+
+            sleep 2
+          done
+
+          docker exec m-toyin-vps-test sshd -t
+
+          docker exec m-toyin-vps-test \
+            bash -lc 'test -f /root/.ssh/authorized_keys'
+
+          echo "Container startup and SSH configuration passed."
 
       - name: Check services
         if: always()
         run: |
           docker logs m-toyin-vps-test || true
+
+          docker inspect m-toyin-vps-test \
+            --format='Container status: {{.State.Status}}' || true
+
           docker rm -f m-toyin-vps-test || true
 
   publish:
@@ -147,7 +172,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set lowercase image name
+      - name: Set image name
         id: image
         run: |
           set -euo pipefail
@@ -158,7 +183,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GitHub Container Registry
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -183,7 +208,7 @@ jobs:
 
       - name: Report published image
         run: |
-          echo "Ubuntu VPS image successfully published."
+          echo "Ubuntu 24.04 VPS image published successfully."
           echo "Image: ${{ steps.image.outputs.name }}:latest"
           echo "Commit: $GITHUB_SHA"
           echo "Platform: linux/amd64"
