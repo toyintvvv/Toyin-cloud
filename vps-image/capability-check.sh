@@ -37,3 +37,22 @@ echo "TOYIN_VPS_MEMORY_MB=${TOYIN_VPS_MEMORY_MB:-unset}"
 echo "TOYIN_VPS_DISK_GB=${TOYIN_VPS_DISK_GB:-unset}"
 echo "TOYIN_VPS_GAME_PORTS=${TOYIN_VPS_GAME_PORTS:-unset}"
 echo "MEMORY=$(awk '/MemTotal/ {printf "%.1f GiB",$2/1048576}' /proc/meminfo)"
+# Prefer the Fly-provided guest limit; cgroup limits are useful independent
+# evidence when available. A cgroup controller existing alone is not proof
+# that the allocated RAM value was successfully read.
+CGROUP_MEMORY_BYTES="$(cat /sys/fs/cgroup/memory.max 2>/dev/null || true)"
+if [[ "$CGROUP_MEMORY_BYTES" =~ ^[0-9]+$ ]] && (( CGROUP_MEMORY_BYTES > 0 )); then
+  echo "CGROUP_MEMORY_LIMIT_MB=$((CGROUP_MEMORY_BYTES / 1048576))"
+else
+  CGROUP_MEMORY_BYTES="$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || true)"
+  if [[ "$CGROUP_MEMORY_BYTES" =~ ^[0-9]+$ ]] && (( CGROUP_MEMORY_BYTES > 0 && CGROUP_MEMORY_BYTES < 9223372036854771712 )); then
+    echo "CGROUP_MEMORY_LIMIT_MB=$((CGROUP_MEMORY_BYTES / 1048576))"
+  else
+    echo "CGROUP_MEMORY_LIMIT_MB=unavailable"
+  fi
+fi
+if [[ "${TOYIN_VPS_MEMORY_MB:-}" =~ ^[0-9]+$ ]] && (( TOYIN_VPS_MEMORY_MB >= 4096 )); then
+  echo "ALLOCATED_MEMORY_MB=$TOYIN_VPS_MEMORY_MB"
+else
+  echo "ALLOCATED_MEMORY_MB=unverified"
+fi

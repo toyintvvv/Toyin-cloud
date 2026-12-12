@@ -34,7 +34,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && printf '\nsession.upload_progress.enabled = Off\n' >/etc/php/8.3/cli/conf.d/99-toyin-security.ini \
     && rm -rf /var/lib/apt/lists/*
 
-# Install the real Docker Engine in the guest. Wings requires a working daemon,
+# Install the real Docker Engine in the guest. Select iptables-legacy because
+# Fly Machine deployments can fail while iptables-nft initializes Docker NAT.
+# Wings requires a working daemon,
 # not merely the Docker CLI. It is launched under Supervisor because Fly Machines
 # do not boot a conventional systemd PID 1.
 RUN install -m 0755 -d /etc/apt/keyrings \
@@ -43,6 +45,12 @@ RUN install -m 0755 -d /etc/apt/keyrings \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+    && test -x /usr/sbin/iptables-legacy \
+    && test -x /usr/sbin/ip6tables-legacy \
+    && update-alternatives --set iptables /usr/sbin/iptables-legacy \
+    && update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy \
+    && iptables --version | grep -q legacy \
+    && ip6tables --version | grep -q legacy \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data/docker /run/docker
 

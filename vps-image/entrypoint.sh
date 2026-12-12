@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p /run/sshd /run/mysqld /run/redis /run/docker /root/.ssh /data /data/workspace /data/mysql /data/redis /data/docker /data/containerd /data/letsencrypt /data/bin /data/supervisor /data/nginx /data/cron /data/pterodactyl
+# Report the selected packet-filter backend in Fly Machine logs. Docker needs
+# working host firewall permissions for bridge networking and published ports.
+echo "Docker packet-filter backend: $(iptables --version 2>&1 || true)"
+echo "Docker IPv6 packet-filter backend: $(ip6tables --version 2>&1 || true)"
 chown -R mysql:mysql /run/mysqld /data/mysql
 chown -R redis:redis /run/redis /data/redis
 if [[ ! -L /var/lib/containerd ]]; then rm -rf /var/lib/containerd; ln -s /data/containerd /var/lib/containerd; fi
