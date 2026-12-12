@@ -37,3 +37,10 @@ Fly Machines are container-based microVMs, not conventional KVM VPSs.
 Docker/Wings support is conditional on live checks inside an actual Fly Machine.
 The app health check does not certify Fly token validity, provisioning, game
 container startup, or Panel-to-Wings connectivity.
+
+
+## Fly Machine Docker networking compatibility
+
+The VPS image selects Ubuntu's `iptables-legacy` and `ip6tables-legacy` frontends before starting Docker. This addresses Fly Machine deployments where the `iptables-nft` frontend fails while Docker creates its bridge NAT chain. The GitHub Actions test now checks that Docker can create and use a bridge network, not only that `docker info` responds.
+
+A successful GitHub Actions run is not proof that the deployed Fly Machine has the required kernel/network permissions. Run `/usr/local/bin/toyin-capability-check` on the actual Fly Machine and require `DOCKER_DAEMON=yes`, `DOCKER_NETWORK=yes`, and `DOCKER_BRIDGE=yes` before enabling Wings.
