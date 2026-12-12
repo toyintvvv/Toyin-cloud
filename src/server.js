@@ -11,16 +11,62 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const net = require('node:net');
 
-const required = ['JWT_SECRET', 'FLY_TOKEN_ENCRYPTION_KEY', 'OWNER_EMAIL', 'OWNER_USERNAME', 'OWNER_PASSWORD'];
-for (const key of required) if (!process.env[key]) { console.error(`Missing ${key} in .env`); process.exit(1); }
-if (!/^[a-fA-F0-9]{32}$/.test(process.env.FLY_TOKEN_ENCRYPTION_KEY)) { console.error('FLY_TOKEN_ENCRYPTION_KEY must be exactly 32 hexadecimal characters (16 bytes).'); process.exit(1); }
-if (String(process.env.JWT_SECRET).length < 32) { console.error('JWT_SECRET must be at least 32 characters.'); process.exit(1); }
+const fs = require('node:fs');
+const required = ['FLY_TOKEN_ENCRYPTION_KEY', 'OWNER_EMAIL', 'OWNER_USERNAME', 'OWNER_PASSWORD'];
+for (const key of required) if (!process.env[key]) { console.error(`FATAL: Missing required environment variable ${key}. Configure it in Railway Variables before deployment.`); process.exit(1); }
+if (!/^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{64})$/.test(process.env.FLY_TOKEN_ENCRYPTION_KEY)) { console.error('FATAL: FLY_TOKEN_ENCRYPTION_KEY must be 32 hex characters (legacy AES-128) or 64 hex characters (AES-256). Keep the existing value unchanged when upgrading.'); process.exit(1); }
+const sessionSecret = String(process.env.SESSION_SECRET || process.env.JWT_SECRET || '');
+if (sessionSecret.length < 32) { console.error('FATAL: Set SESSION_SECRET (or legacy JWT_SECRET) to at least 32 characters.'); process.exit(1); }
+const dataDir = path.resolve(process.env.DATA_DIR || '/data');
+const dbPath = process.env.SQLITE_PATH || path.join(dataDir, 'data.sqlite');
+const requirePersistent = String(process.env.REQUIRE_PERSISTENT_DATA ?? (process.env.NODE_ENV === 'production' ? 'true' : 'false')).toLowerCase() === 'true';
+const boundedLimit = (name, fallback, hardMax) => {
+  const parsed = Number(process.env[name] || fallback);
+  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, hardMax) : fallback;
+};
+const resourceLimits = {
+  cpus: boundedLimit('MAX_CPUS_PER_MACHINE', 16, 16),
+  memoryMb: boundedLimit('MAX_MEMORY_MB_PER_MACHINE', 131072, 131072),
+  diskGb: boundedLimit('MAX_DISK_GB_PER_MACHINE', 500, 500)
+};
+if (dbPath !== ':memory:') {
+  const resolvedDb = path.resolve(dbPath);
+  if (requirePersistent && resolvedDb !== dataDir && !resolvedDb.startsWith(dataDir + path.sep)) {
+    console.error(`FATAL: SQLITE_PATH must be inside DATA_DIR (${dataDir}); current path is ${resolvedDb}.`);
+    process.exit(1);
+  }
+  if (requirePersistent) {
+    const mounts = fs.readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => line.split(' ')[4].replace(/\\040/g, ' '));
+    if (!mounts.includes(dataDir)) {
+      console.error(`FATAL: Persistent volume is not mounted at ${dataDir}. Attach a Railway Volume at this exact path. Refusing to start on ephemeral storage.`);
+      process.exit(1);
+    }
+  }
+  fs.mkdirSync(path.dirname(resolvedDb), { recursive: true });
+  const marker = path.join(dataDir, '.m-toyin-cloud-initialized');
+  if (fs.existsSync(marker) && !fs.existsSync(resolvedDb)) {
+    console.error(`FATAL: Persistent database ${resolvedDb} is missing but the volume initialization marker exists. Do not start with an empty database; restore a backup to ${resolvedDb}.`);
+    process.exit(1);
+  }
+}
 const app = express();
-app.set('trust proxy', 1); // Trust Render's reverse proxy before rate limiting
-const dbPath = process.env.SQLITE_PATH || path.join(__dirname, '..', 'data.sqlite');
-if (dbPath !== ':memory:') require('fs').mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+app.set('trust proxy', 1);
 const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 10000');
+if (dbPath !== ':memory:' && fs.existsSync(path.join(dataDir, '.m-toyin-cloud-initialized'))) {
+  try {
+    const integrity = db.pragma('quick_check', { simple: true });
+    const existingTables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
+    if (integrity !== 'ok' || !existingTables.has('users') || !existingTables.has('machines')) {
+      throw new Error(`integrity=${integrity}; required customer tables are missing`);
+    }
+  } catch (error) {
+    console.error(`FATAL: Existing persistent database failed validation (${error.message}). Restore a verified backup; refusing to initialize a replacement database.`);
+    process.exit(1);
+  }
+}
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', fly_token TEXT, org_slug TEXT, expires_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, app_name TEXT NOT NULL, machine_id TEXT NOT NULL, machine_name TEXT NOT NULL, region TEXT NOT NULL, state TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(user_id) REFERENCES users(id));
@@ -38,24 +84,35 @@ for (const [name, ddl] of Object.entries({
   private_key_enc: 'TEXT', key_file_name: 'TEXT', root_password_enc: 'TEXT',
   ip_mode: "TEXT DEFAULT 'dual'", lifespan_days: 'INTEGER', expires_at: 'TEXT'
 })) if (!machineColumns.has(name)) db.exec(`ALTER TABLE machines ADD COLUMN ${name} ${ddl}`);
+if (!machineColumns.has('order_id')) db.exec('ALTER TABLE machines ADD COLUMN order_id TEXT');
+if (dbPath !== ':memory:') {
+  const marker = path.join(dataDir, '.m-toyin-cloud-initialized');
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, `initialized=${new Date().toISOString()}\\n`, { mode: 0o600, flag: 'wx' });
+}
 // Bootstrap the owner from environment variables. The configured credentials are
 // authoritative on each start, so public registration can never claim the owner account.
 async function bootstrapOwner() {
   const email = String(process.env.OWNER_EMAIL).trim().toLowerCase();
   const username = String(process.env.OWNER_USERNAME).trim();
   const password = String(process.env.OWNER_PASSWORD);
-  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('OWNER_EMAIL must be a valid email address.');
+  if (!/^\\S+@\\S+\\.\\S+$/.test(email)) throw new Error('OWNER_EMAIL must be a valid email address.');
   if (!/^[-_a-zA-Z0-9]{3,32}$/.test(username)) throw new Error('OWNER_USERNAME must be 3–32 letters, numbers, _ or -.');
   if (password.length < 12) throw new Error('OWNER_PASSWORD must be at least 12 characters.');
+  // Idempotent: never reset an existing owner's password during deployment.
+  if (db.prepare("SELECT id FROM users WHERE role='owner' ORDER BY id LIMIT 1").get()) return;
+  const emailMatch = db.prepare('SELECT id FROM users WHERE lower(email)=?').get(email);
+  if (emailMatch) throw new Error('OWNER_EMAIL already belongs to a non-owner account; resolve this conflict before bootstrapping.');
+  if (db.prepare('SELECT id FROM users WHERE lower(username)=?').get(username.toLowerCase())) throw new Error('OWNER_USERNAME is already in use.');
   const hash = await bcrypt.hash(password, 12);
-  const existing = db.prepare('SELECT id FROM users WHERE email=?').get(email);
-  if (existing) db.prepare("UPDATE users SET username=?, password_hash=?, role='owner' WHERE id=?").run(username, hash, existing.id);
-  else db.prepare("INSERT INTO users(username,email,password_hash,role) VALUES(?,?,?,'owner')").run(username, email, hash);
+  db.prepare("INSERT INTO users(username,email,password_hash,role) VALUES(?,?,?,'owner')").run(username, email, hash);
 }
 const encKey = Buffer.from(process.env.FLY_TOKEN_ENCRYPTION_KEY, 'hex');
-function encrypt(value) { const iv=crypto.randomBytes(12), c=crypto.createCipheriv('aes-128-gcm',encKey,iv); const body=Buffer.concat([c.update(value,'utf8'),c.final()]); return [iv.toString('hex'),c.getAuthTag().toString('hex'),body.toString('hex')].join(':'); }
-function decrypt(value) { const [iv,tag,body]=value.split(':'); const d=crypto.createDecipheriv('aes-128-gcm',encKey,Buffer.from(iv,'hex')); d.setAuthTag(Buffer.from(tag,'hex')); return Buffer.concat([d.update(Buffer.from(body,'hex')),d.final()]).toString('utf8'); }
-function tokenFor(user) { return jwt.sign({id:user.id,role:user.role},process.env.JWT_SECRET,{expiresIn:'365d'}); }
+const encAlgorithm = encKey.length === 32 ? 'aes-256-gcm' : 'aes-128-gcm';
+const flyApiBase = String(process.env.FLY_API_URL || 'https://api.machines.dev').replace(/\/+$/, '');
+const flyGraphqlUrl = String(process.env.FLY_GRAPHQL_URL || 'https://api.fly.io/graphql');
+function encrypt(value) { const iv=crypto.randomBytes(12), c=crypto.createCipheriv(encAlgorithm,encKey,iv); const body=Buffer.concat([c.update(value,'utf8'),c.final()]); return [iv.toString('hex'),c.getAuthTag().toString('hex'),body.toString('hex')].join(':'); }
+function decrypt(value) { const [iv,tag,body]=value.split(':'); const d=crypto.createDecipheriv(encAlgorithm,encKey,Buffer.from(iv,'hex')); d.setAuthTag(Buffer.from(tag,'hex')); return Buffer.concat([d.update(Buffer.from(body,'hex')),d.final()]).toString('utf8'); }
+function tokenFor(user) { return jwt.sign({id:user.id,role:user.role},sessionSecret,{expiresIn:'365d'}); }
 function safeUser(u) { return {id:u.id,username:u.username,email:u.email,role:u.role,flyConnected:!!u.fly_token,orgSlug:u.org_slug||null,expiresAt:u.expires_at||null}; }
 // Fly organization tokens are macaroons and MUST use the FlyV1 auth scheme.
 // Personal tokens from `fly auth token` use Bearer instead. Preserve full token text.
@@ -67,9 +124,9 @@ function flyAuthorization(token) {
   if(!value) throw new Error('The saved Fly.io token is empty. Reconnect your Fly.io account.');
   return /^FlyV1\s/i.test(value) ? value : `Bearer ${value}`;
 }
-function auth(req,res,next) { try { const raw=req.cookies.mtcloud; if(!raw) return res.status(401).json({error:'Please sign in.'}); req.auth=jwt.verify(raw,process.env.JWT_SECRET); req.user=db.prepare('SELECT * FROM users WHERE id=?').get(req.auth.id); if(!req.user) return res.status(401).json({error:'Account not found.'}); if(req.user.role==='suspended') return res.status(403).json({error:'This account has been suspended.'}); if(req.user.role!=='owner' && req.user.expires_at && Date.parse(req.user.expires_at)<=Date.now()) return res.status(403).json({error:'Your account access has expired. Contact the owner.'}); next(); } catch { return res.status(401).json({error:'Session expired. Please sign in again.'}); } }
+function auth(req,res,next) { try { const raw=req.cookies.mtcloud; if(!raw) return res.status(401).json({error:'Please sign in.'}); req.auth=jwt.verify(raw,sessionSecret); req.user=db.prepare('SELECT * FROM users WHERE id=?').get(req.auth.id); if(!req.user) return res.status(401).json({error:'Account not found.'}); if(req.user.role==='suspended') return res.status(403).json({error:'This account has been suspended.'}); if(req.user.role!=='owner' && req.user.expires_at && Date.parse(req.user.expires_at)<=Date.now()) return res.status(403).json({error:'Your account access has expired. Contact the owner.'}); next(); } catch { return res.status(401).json({error:'Session expired. Please sign in again.'}); } }
 function owner(req,res,next) { if(req.user.role!=='owner') return res.status(403).json({error:'Owner access required.'}); next(); }
-async function fly(user, method, endpoint, body) { if(!user.fly_token) throw new Error('Connect your Fly.io organization token first.'); const token=decrypt(user.fly_token); const response=await fetch('https://api.machines.dev/v1'+endpoint,{method,headers:{Authorization:flyAuthorization(token),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}); const text=await response.text(); let data={}; try{data=text?JSON.parse(text):{};}catch{data={message:text};} if(!response.ok) {
+async function fly(user, method, endpoint, body) { if(!user.fly_token) throw new Error('Connect your Fly.io organization token first.'); const token=decrypt(user.fly_token); const response=await fetch(flyApiBase+'/v1'+endpoint,{method,headers:{Authorization:flyAuthorization(token),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}); const text=await response.text(); let data={}; try{data=text?JSON.parse(text):{};}catch{data={message:text};} if(!response.ok) {
   if(response.status===401 || response.status===403) throw new Error(`Fly.io rejected the saved token (HTTP ${response.status}). Reconnect using a current organization token created for the same Fly.io organization. Paste the complete token exactly as copied (including the FlyV1 prefix if present); do not paste your Fly.io password. If the token was revoked or expired, create a new organization token and reconnect. Provider response: ${String(data.error||data.message||text||'unauthorized').slice(0,220)}`);
   throw new Error(data.error||data.message||`Fly.io API returned ${response.status}`);
 } return data; }
@@ -84,25 +141,26 @@ app.post('/api/auth/login',async(req,res)=>{const {email,username,identifier,pas
 app.post('/api/auth/logout',(req,res)=>{res.clearCookie('mtcloud');res.json({ok:true});});
 // This explicit user action is the ONLY route that clears a user's saved Fly token.
 app.post('/api/fly/disconnect',auth,(req,res)=>{try{db.prepare('UPDATE users SET fly_token=NULL,org_slug=NULL WHERE id=?').run(req.user.id);res.json({ok:true,message:'Fly.io disconnected from this account.'});}catch(e){res.status(500).json({error:e.message});}});
-app.get('/api/health',(req,res)=>res.json({ok:true,service:'toyinvps'}));
-app.get('/api/me',auth,(req,res)=>res.json({user:safeUser(req.user),limits:{machines:req.user.role==='owner'?null:5,cpus:16,memoryMb:131072,diskGb:500}}));
+app.get('/api/health',(req,res)=>res.json({ok:true,service:'m-toyin-cloud',database:'connected',persistentDataRequired:requirePersistent,dataDirectory:dataDir}));
+app.get('/api/me',auth,(req,res)=>res.json({user:safeUser(req.user),limits:{machines:req.user.role==='owner'?null:5,cpus:resourceLimits.cpus,memoryMb:resourceLimits.memoryMb,diskGb:resourceLimits.diskGb}}));
 app.post('/api/fly/connect',auth,async(req,res)=>{try{
   const {token}=req.body||{};
   if(typeof token!=='string'||token.trim().length<20||token.trim().length>10000)return res.status(400).json({error:'Paste a valid Fly.io organization token.'});
   const cleanToken=token.trim();
   // Fly's organization listing is exposed through its GraphQL API. An org-scoped
   // token should expose the organization it was created for; no slug is entered by the user.
-  const orgResponse=await fetch('https://api.fly.io/graphql',{method:'POST',headers:{Authorization:flyAuthorization(cleanToken),'Content-Type':'application/json'},body:JSON.stringify({query:'{ organizations { nodes { rawSlug name } } }'})});
+  const orgResponse=await fetch(flyGraphqlUrl,{method:'POST',headers:{Authorization:flyAuthorization(cleanToken),'Content-Type':'application/json'},body:JSON.stringify({query:'{ organizations { nodes { rawSlug name } } }'})});
   const orgPayload=await orgResponse.json().catch(()=>({}));
   if(!orgResponse.ok||orgPayload.errors?.length)return res.status(400).json({error:'Fly.io could not read organizations for this token. Use an active organization-scoped token and try again.'});
-  const orgs=(orgPayload.data?.organizations?.nodes||[]).filter(o=>o.rawSlug);
+  let orgs=(orgPayload.data?.organizations?.nodes||[]).filter(o=>o.rawSlug);
+  if(process.env.FLY_ORG_SLUG) orgs=orgs.filter(o=>String(o.rawSlug).toLowerCase()===String(process.env.FLY_ORG_SLUG).trim().toLowerCase());
   if(!orgs.length)return res.status(400).json({error:'No Fly.io organization was found for this token. Create an organization token from the Fly.io organization you want to use.'});
   // An organization-scoped token is expected to identify one organization.
   // If a personal token exposes several, require a scoped token rather than guessing.
   if(orgs.length!==1)return res.status(400).json({error:'This token can access multiple organizations, so the target is ambiguous. Create an organization-scoped token for the one organization you want; the panel will detect it automatically.'});
   const org=orgs[0],slug=String(org.rawSlug).trim();
   if(req.user.org_slug && req.user.org_slug!==slug && db.prepare('SELECT COUNT(*) n FROM machines WHERE user_id=?').get(req.user.id).n) return res.status(409).json({error:'This account already has servers in its currently connected Fly.io organization. Delete those servers before switching to a different organization, or reconnect a token for the same organization.'});
-  const verify=await fetch(`https://api.machines.dev/v1/apps?org_slug=${encodeURIComponent(slug)}`,{headers:{Authorization:flyAuthorization(cleanToken)}});
+  const verify=await fetch(`${flyApiBase}/v1/apps?org_slug=${encodeURIComponent(slug)}`,{headers:{Authorization:flyAuthorization(cleanToken)}});
   if(!verify.ok){const t=await verify.text();return res.status(400).json({error:`Fly.io found organization “${org.name||slug}” but could not verify app access (${verify.status}). Check that this is an organization token with app-management permissions. ${t.slice(0,140)}`});}
   db.prepare('UPDATE users SET fly_token=?,org_slug=? WHERE id=?').run(encrypt(cleanToken),slug,req.user.id);
   res.json({ok:true,orgSlug:slug,orgName:org.name||slug});
@@ -110,7 +168,7 @@ app.post('/api/fly/connect',auth,async(req,res)=>{try{
 // Fly.io credentials are encrypted and stored separately per user; the owner can disconnect their own account.
 async function flyGraphql(user, query, variables) {
   const token = decrypt(user.fly_token);
-  const response = await fetch('https://api.fly.io/graphql', {
+  const response = await fetch(flyGraphqlUrl, {
     method: 'POST',
     headers: { Authorization: flyAuthorization(token), 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, variables })
@@ -231,7 +289,7 @@ app.post('/api/machines',auth,async(req,res)=>{
     if (!vpsImage) return res.status(503).json({error:'Ubuntu image is not configured. Publish the vps-image GitHub Actions workflow, make the GHCR package public, then set VPS_IMAGE to its exact image tag in Render.'});
     const {name,region,cpu,cpuKind,memory,disk,ipMode='dual',lifespanDays=30,confirmBilling,confirmIpv4}=req.body||{};
     const count=db.prepare('SELECT COUNT(*) n FROM machines WHERE user_id=?').get(req.user.id).n;
-    const maxMachines=req.user.role==='owner'?Infinity:5, maxCpu=16, maxMem=131072, maxDisk=500;
+    const maxMachines=req.user.role==='owner'?Infinity:5, maxCpu=resourceLimits.cpus, maxMem=resourceLimits.memoryMb, maxDisk=resourceLimits.diskGb;
     const cpus=Number(cpu), mem=Number(memory), diskGb=Number(disk), kind=String(cpuKind||'shared'), ipModeValue=String(ipMode), days=Number(lifespanDays);
     if(count>=maxMachines)return res.status(400).json({error:`Your account limit is ${maxMachines} machines.`});
     if(!/^[a-z][a-z0-9-]{2,25}$/.test(name||''))return res.status(400).json({error:'Server name must be 3–26 lowercase letters/numbers/hyphens and start with a letter.'});
@@ -298,12 +356,16 @@ app.post('/api/machines',auth,async(req,res)=>{
     await waitForSshBanner(sshHost,22);
     const sshPort=22, state=live.state||'started'; // Public Fly TCP port 22 maps to guest sshd port 2222.
     const keyFileName=`${name}.pem`, expiresAt=new Date(Date.now()+days*86400000).toISOString();
-    const result={id:machineId,appName,name,region,state,publicIp,publicIpv6,ipMode:ipModeValue,lifespanDays:days,expiresAt,username:'root',rootPassword,sshPort,sshCommand:`ssh ${publicIp?'':'-6 '}-p ${sshPort} root@${sshHost}`,keyFileName,privateKeyAvailable:true,cpu:cpus,cpuKind:kind,memoryMb:mem,diskGb,volumeId,gamePorts:gamePorts.join(", "),os:'Ubuntu 24.04'};
-    const inserted=db.prepare('INSERT INTO machines(user_id,app_name,machine_id,machine_name,region,state,public_ip,public_ipv6,volume_id,cpu,cpu_kind,memory_mb,disk_gb,ssh_port,private_key_enc,key_file_name,root_password_enc,ip_mode,lifespan_days,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(req.user.id,appName,machineId,name,region,state,publicIp,publicIpv6,volumeId,cpus,kind,mem,diskGb,sshPort,encrypt(credentials.privateKey),keyFileName,encrypt(rootPassword),ipModeValue,days,expiresAt);
+    const orderId=`ORD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const result={orderId,id:machineId,appName,name,region,state,publicIp,publicIpv6,ipMode:ipModeValue,lifespanDays:days,expiresAt,username:'root',rootPassword,sshPort,sshCommand:`ssh ${publicIp?'':'-6 '}-p ${sshPort} root@${sshHost}`,keyFileName,privateKeyAvailable:true,cpu:cpus,cpuKind:kind,memoryMb:mem,diskGb,volumeId,gamePorts:gamePorts.join(", "),os:'Ubuntu 24.04'};
+    const inserted=db.prepare('INSERT INTO machines(user_id,app_name,machine_id,machine_name,region,state,public_ip,public_ipv6,volume_id,cpu,cpu_kind,memory_mb,disk_gb,ssh_port,private_key_enc,key_file_name,root_password_enc,ip_mode,lifespan_days,expires_at,order_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(req.user.id,appName,machineId,name,region,state,publicIp,publicIpv6,volumeId,cpus,kind,mem,diskGb,sshPort,encrypt(credentials.privateKey),keyFileName,encrypt(rootPassword),ipModeValue,days,expiresAt,orderId);
     result.recordId=Number(inserted.lastInsertRowid);
     let emailSent=false;
     try { emailSent=await sendMachineReadyEmail(req.user,result); } catch(mailError) { console.error('VPS-ready email failed:',mailError.message); }
-    res.json({ok:true,machine:result,emailSent,emailAvailable:!String(req.user.email||'').endsWith('@accounts.invalid'),emailConfigured:!!(process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS&&process.env.MAIL_FROM),privateKeyDelivery:'encrypted-retrievable'});
+    let ownerTelegramSent=false;
+    try { ownerTelegramSent=await sendOwnerMachineReadyTelegram(req.user,result); }
+    catch(telegramError) { console.error(`Owner VPS notification failed for ${orderId}:`,telegramError.message); }
+    res.json({ok:true,machine:result,emailSent,ownerTelegramSent,emailAvailable:!String(req.user.email||'').endsWith('@accounts.invalid'),emailConfigured:!!(process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS&&process.env.MAIL_FROM),privateKeyDelivery:'encrypted-retrievable'});
   } catch(e) {
     if(appName){
       const cleanupErrors=[];
@@ -406,6 +468,41 @@ async function telegramCall(method, body) {
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||!payload.ok) throw new Error(payload.description||`Telegram ${method} failed (${response.status})`);
   return payload.result;
+}
+
+async function sendOwnerMachineReadyTelegram(customer, machine) {
+  const token=String(process.env.BOT_TOKEN||'').trim();
+  const ownerId=String(process.env.OWNER_ID||'').trim();
+  if(!token || !/^\\d+$/.test(ownerId)) {
+    console.warn('Owner VPS notification skipped: configure BOT_TOKEN and numeric OWNER_ID.');
+    return false;
+  }
+  const ip=machine.publicIp || machine.publicIpv6 || 'Not assigned';
+  const expiry=new Date(machine.expiresAt);
+  const expiryText=Number.isNaN(expiry.getTime()) ? String(machine.expiresAt||'Not set') :
+    expiry.toLocaleString('en-GB',{timeZone:'UTC',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' UTC';
+  const memoryGb=Number(machine.memoryMb)/1024;
+  const sshHost=machine.publicIp || machine.publicIpv6 || 'IP_NOT_ASSIGNED';
+  const message=[
+    '🔑 YOUR VPS IS READY!',
+    '────────────────────────────',
+    `🧾 Order: ${machine.orderId} · ${String(machine.name||'VPS').toUpperCase()}`,
+    '',
+    `🌐 IP: ${ip}`,
+    '👤 SSH user: root',
+    `🔑 Password: ${machine.rootPassword}`,
+    `🔌 Port: ${machine.sshPort||22}`,
+    `🐧 OS: ${machine.os||'Ubuntu 24.04'}`,
+    `📍 Region: ${machine.region}`,
+    `🧠 ${Number.isInteger(memoryGb)?memoryGb:memoryGb.toFixed(1)} GB · ⚙️ ${machine.cpu} vCPU · 💾 ${machine.diskGb} GB SSD`,
+    `⏳ Expires: ${expiryText}`,
+    '',
+    `ssh root@${sshHost} -p ${machine.sshPort||22}`,
+    '',
+    '⚠️ Change your password after the first login. Customer credentials are also available under My Products.'
+  ].join('\\n');
+  await telegramCall('sendMessage',{chat_id:ownerId,text:message,disable_web_page_preview:true});
+  return true;
 }
 async function ownerBotCommand(message) {
   const chatId=String(message.chat?.id||'');
@@ -530,5 +627,30 @@ app.use('/api',(err,req,res,next)=>{console.error(err);res.status(500).json({err
 app.get('*',(req,res)=>res.sendFile(path.join(__dirname,'..','public','index.html')));
 const port=Number(process.env.PORT||3000);
 bootstrapOwner().then(()=>{
-  app.listen(port,'0.0.0.0',()=>{console.log(`${process.env.APP_NAME||'M•Toyin Cloud'} running on port ${port}`);enforceExpiredAccounts().catch(e=>console.error('Expiry check failed:',e.message));setInterval(()=>enforceExpiredAccounts().catch(e=>console.error('Expiry check failed:',e.message)),60000);startTelegramOwnerBot().catch(e=>console.error('Telegram bot failed to start:',e.message));});
+  app.listen(port,'0.0.0.0',()=>{
+  console.log(`${process.env.APP_NAME||'M•Toyin Cloud'} running on port ${port}`);
+  enforceExpiredAccounts().catch(e=>console.error('Expiry check failed:',e.message));
+  setInterval(()=>enforceExpiredAccounts().catch(e=>console.error('Expiry check failed:',e.message)),60000);
+  const backupDatabase=async()=>{
+    if(dbPath===':memory:') return;
+    try {
+      const backupDir=path.join(dataDir,'backups');
+      fs.mkdirSync(backupDir,{recursive:true,mode:0o700});
+      const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+      const target=path.join(backupDir,`data-${stamp}.sqlite`);
+      await db.backup(target);
+      fs.chmodSync(target,0o600);
+      const verified=new Database(target,{readonly:true,fileMustExist:true});
+      const integrity=verified.pragma('integrity_check',{simple:true});
+      verified.close();
+      if(integrity!=='ok') throw new Error(`SQLite integrity_check failed: ${integrity}`);
+      const backups=fs.readdirSync(backupDir).filter(name=>/^data-.*\\.sqlite$/.test(name)).sort().reverse();
+      for(const old of backups.slice(14)) fs.rmSync(path.join(backupDir,old),{force:true});
+      console.log(`Verified automatic database backup: ${target}`);
+    } catch(error) { console.error('Automatic database backup failed:',error.message); }
+  };
+  setTimeout(backupDatabase,10*60*1000);
+  setInterval(backupDatabase,24*60*60*1000);
+  startTelegramOwnerBot().catch(e=>console.error('Telegram bot failed to start:',e.message));
+});
 }).catch(err=>{console.error('Owner bootstrap failed:',err.message);process.exit(1);});
