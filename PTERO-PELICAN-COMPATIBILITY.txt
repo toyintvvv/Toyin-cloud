@@ -20,3 +20,6 @@ https://docs.pterodactyl.io/v1/panel/requirements
 https://pelican.dev/docs/getting-started/
 https://pelican.dev/docs/wings/install/
 https://fly.io/docs/machines/api/machines-resource/
+
+
+Fly networking constraint: the image runs dockerd with bridge/NAT firewall management disabled (`--iptables=false --ip6tables=false --ip-masq=false --bridge=none`). The Wings wrapper forces Docker host networking. This avoids the Fly guest's missing CAP_NET_ADMIN, but removes container network isolation; do not use this profile for a shared multi-tenant node. Only the TCP/UDP ports published by the Fly app are reachable externally.
