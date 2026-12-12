@@ -42,7 +42,7 @@ jobs:
 
           bash -n vps-image/entrypoint.sh
 
-          echo "All VPS image files validated."
+          echo "VPS image files validated."
 
   build-test:
     name: Build and Test Ubuntu 24.04 Image
@@ -96,10 +96,10 @@ jobs:
 
               supervisord --version
 
-              echo "All component checks passed."
+              echo "Component checks passed."
             '
 
-      - name: Generate temporary SSH test key
+      - name: Generate temporary SSH credentials
         run: |
           set -euo pipefail
 
@@ -108,51 +108,66 @@ jobs:
             -C "github-actions-vps-test" \
             -f "$RUNNER_TEMP/vps_test_key"
 
-          echo "Temporary SSH test key generated."
+          SSH_TEST_PASSWORD="$(openssl rand -hex 32)"
+
+          echo "::add-mask::$SSH_TEST_PASSWORD"
+
+          echo "SSH_TEST_PASSWORD=$SSH_TEST_PASSWORD" >> "$GITHUB_ENV"
+
+          echo "Temporary SSH credentials generated."
 
       - name: Test container startup
-        env:
-          SSH_AUTHORIZED_KEY: ${{ secrets.SSH_AUTHORIZED_KEY }}
         run: |
           set -euo pipefail
 
-          TEST_KEY="$RUNNER_TEMP/vps_test_key.pub"
-
-          # Use a temporary test key.
-          # No real customer SSH key is required.
-          SSH_KEY="$(cat "$TEST_KEY")"
+          SSH_KEY="$(cat "$RUNNER_TEMP/vps_test_key.pub")"
 
           docker run -d \
             --name m-toyin-vps-test \
             -e SSH_AUTHORIZED_KEY="$SSH_KEY" \
+            -e SSH_ROOT_PASSWORD="$SSH_TEST_PASSWORD" \
             -p 2222:22 \
             m-toyin-vps:test
 
           echo "Waiting for container startup..."
 
+          STARTED=false
+
           for i in $(seq 1 30); do
-            if [ "$(docker inspect -f '{{.State.Running}}' m-toyin-vps-test 2>/dev/null || echo false)" != "true" ]; then
+
+            RUNNING="$(docker inspect \
+              -f '{{.State.Running}}' \
+              m-toyin-vps-test 2>/dev/null || echo false)"
+
+            if [ "$RUNNING" != "true" ]; then
               docker logs m-toyin-vps-test || true
               exit 1
             fi
 
             if docker exec m-toyin-vps-test \
               bash -lc 'ss -lnt | grep -q ":22 "'; then
-              echo "SSH port is listening."
+              STARTED=true
               break
             fi
 
             sleep 2
           done
 
+          if [ "$STARTED" != "true" ]; then
+            docker logs m-toyin-vps-test
+            echo "SSH did not start."
+            exit 1
+          fi
+
           docker exec m-toyin-vps-test sshd -t
 
           docker exec m-toyin-vps-test \
-            bash -lc 'test -f /root/.ssh/authorized_keys'
+            bash -lc 'test -s /root/.ssh/authorized_keys'
 
-          echo "Container startup and SSH configuration passed."
+          echo "Container startup passed."
+          echo "SSH configuration passed."
 
-      - name: Check services
+      - name: Check services and cleanup
         if: always()
         run: |
           docker logs m-toyin-vps-test || true
@@ -208,7 +223,7 @@ jobs:
 
       - name: Report published image
         run: |
-          echo "Ubuntu 24.04 VPS image published successfully."
+          echo "Ubuntu VPS image published successfully."
           echo "Image: ${{ steps.image.outputs.name }}:latest"
           echo "Commit: $GITHUB_SHA"
           echo "Platform: linux/amd64"
