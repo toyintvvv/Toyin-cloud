@@ -36,9 +36,29 @@ if (dbPath !== ':memory:') {
     process.exit(1);
   }
   if (requirePersistent) {
-    const mounts = fs.readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => line.split(' ')[4].replace(/\\040/g, ' '));
-    if (!mounts.includes(dataDir)) {
-      console.error(`FATAL: Persistent volume is not mounted at ${dataDir}. Attach a Railway Volume at this exact path. Refusing to start on ephemeral storage.`);
+    // /proc/self/mountinfo is whitespace-delimited, but repeated spaces and
+    // malformed/empty lines make split(' ')[4] unsafe. Mount paths also use
+    // octal escapes (for example, \040 for a space).
+    let mountInfo;
+    try {
+      mountInfo = fs.readFileSync('/proc/self/mountinfo', 'utf8');
+    } catch (error) {
+      console.error(`FATAL: Cannot inspect /proc/self/mountinfo to verify persistent storage (${error.message}). Refusing to start because durable storage cannot be confirmed.`);
+      process.exit(1);
+    }
+    const decodeMountPath = value => value
+      .replace(/\\040/g, ' ')
+      .replace(/\\011/g, '\t')
+      .replace(/\\012/g, '\n')
+      .replace(/\\134/g, '\\');
+    const mounts = mountInfo.split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => line.split(/\s+/))
+      .filter(fields => fields.length >= 6 && fields[4])
+      .map(fields => path.resolve(decodeMountPath(fields[4])));
+    if (!mounts.includes(path.resolve(dataDir))) {
+      console.error(`FATAL: Persistent volume is not mounted at ${dataDir}. Attach a persistent volume at this exact path. Refusing to start on ephemeral storage.`);
       process.exit(1);
     }
   }
