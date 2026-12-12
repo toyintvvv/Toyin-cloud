@@ -4,10 +4,11 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    openssh-server sudo bash ca-certificates curl wget gnupg lsb-release \
-    iproute2 iputils-ping net-tools nano vim git python3-full python3-pip \
+    openssh-server sudo bash ca-certificates curl wget gnupg lsb-release software-properties-common \
+    iproute2 iputils-ping net-tools nano vim git python3-full python3-pip python3-yaml \
+    iptables kmod uidmap cgroup-tools libcap2-bin fuse3 fuse-overlayfs slirp4netns \
     python3-venv pipx build-essential cron rsync unzip zip jq procps tini supervisor \
-    nginx mariadb-server redis-server \
+    nginx mariadb-server redis-server certbot \
     php8.3 php8.3-cli php8.3-common php8.3-gd php8.3-mysql php8.3-mbstring \
     php8.3-bcmath php8.3-xml php8.3-fpm php8.3-curl php8.3-zip php8.3-intl \
     php8.3-readline php8.3-opcache \
@@ -25,7 +26,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && sed -i 's|^daemonize .*|daemonize no|' /etc/redis/redis.conf \
     && sed -i 's|^supervised .*|supervised no|' /etc/redis/redis.conf \
     && printf '\nappendonly yes\n' >> /etc/redis/redis.conf \
+    && add-apt-repository -y ppa:ondrej/php \
+    && apt-get update \
+    && apt-get install -y --only-upgrade php8.3 php8.3-cli php8.3-common php8.3-gd php8.3-mysql php8.3-mbstring php8.3-bcmath php8.3-xml php8.3-fpm php8.3-curl php8.3-zip php8.3-intl php8.3-readline php8.3-opcache \
+    && php -r 'exit(version_compare(PHP_VERSION, "8.3.36", ">=") ? 0 : 1);' \
+    && printf '\nsession.upload_progress.enabled = Off\n' >/etc/php/8.3/fpm/conf.d/99-toyin-security.ini \
+    && printf '\nsession.upload_progress.enabled = Off\n' >/etc/php/8.3/cli/conf.d/99-toyin-security.ini \
     && rm -rf /var/lib/apt/lists/*
+
+# Install the real Docker Engine in the guest. Wings requires a working daemon,
+# not merely the Docker CLI. It is launched under Supervisor because Fly Machines
+# do not boot a conventional systemd PID 1.
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /data/docker /run/docker
 
 # Composer 2 for installing Pterodactyl Panel's PHP dependencies.
 RUN curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php \
@@ -40,6 +59,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && rm -rf /var/lib/apt/lists/*
 COPY supervisord.conf /etc/supervisor/supervisord.conf
 COPY entrypoint.sh /usr/local/sbin/mtc-vps-entrypoint
-RUN chmod 0755 /usr/local/sbin/mtc-vps-entrypoint
-EXPOSE 2222 80 443
+COPY capability-check.sh /usr/local/bin/toyin-capability-check
+RUN chmod 0755 /usr/local/sbin/mtc-vps-entrypoint /usr/local/bin/toyin-capability-check
+EXPOSE 2222 80 443 2022 8080 19132/tcp 19132/udp 25565/tcp 25565/udp 27015/tcp 27015/udp
 ENTRYPOINT ["/usr/bin/tini","--","/usr/local/sbin/mtc-vps-entrypoint"]

@@ -1,8 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p /run/sshd /run/mysqld /run/redis /root/.ssh /data /data/workspace /data/mysql /data/redis
+mkdir -p /run/sshd /run/mysqld /run/redis /run/docker /root/.ssh /data /data/workspace /data/mysql /data/redis /data/docker /data/containerd /data/letsencrypt /data/bin /data/supervisor /data/nginx /data/cron /data/pterodactyl
 chown -R mysql:mysql /run/mysqld /data/mysql
 chown -R redis:redis /run/redis /data/redis
+if [[ ! -L /var/lib/containerd ]]; then rm -rf /var/lib/containerd; ln -s /data/containerd /var/lib/containerd; fi
+if [[ ! -L /etc/letsencrypt ]]; then if [[ -d /etc/letsencrypt ]]; then cp -a /etc/letsencrypt/. /data/letsencrypt/ 2>/dev/null || true; rm -rf /etc/letsencrypt; fi; ln -s /data/letsencrypt /etc/letsencrypt; fi
+mkdir -p /etc/pterodactyl /etc/nginx/sites-enabled /etc/supervisor/conf.d /etc/cron.d
+[[ -f /data/wings/config.yml ]] && ln -sfn /data/wings/config.yml /etc/pterodactyl/config.yml
+[[ -f /data/bin/wings ]] && install -m 755 /data/bin/wings /usr/local/bin/wings
+[[ -f /data/nginx/pterodactyl.conf ]] && ln -sfn /data/nginx/pterodactyl.conf /etc/nginx/sites-enabled/pterodactyl.conf
+[[ -f /data/supervisor/wings.conf ]] && ln -sfn /data/supervisor/wings.conf /etc/supervisor/conf.d/wings.conf
+[[ -f /data/supervisor/pteroq.conf ]] && ln -sfn /data/supervisor/pteroq.conf /etc/supervisor/conf.d/pteroq.conf
+[[ -f /data/cron/toyin-certbot-renew ]] && ln -sfn /data/cron/toyin-certbot-renew /etc/cron.d/toyin-certbot-renew
+[[ -f /data/cron/toyin-pterodactyl-schedule ]] && ln -sfn /data/cron/toyin-pterodactyl-schedule /etc/cron.d/toyin-pterodactyl-schedule
+rm -f /etc/nginx/sites-enabled/default
+if [[ -f /data/hosts.d/toyin-node ]]; then
+  while read -r host_ip host_name; do
+    [[ -n "$host_ip" && -n "$host_name" ]] || continue
+    awk -v h="$host_name" '{keep=1; for(i=2;i<=NF;i++) if($i==h) keep=0; if(keep) print}' /etc/hosts >/tmp/toyin-hosts && cat /tmp/toyin-hosts >/etc/hosts
+    printf '%s %s\n' "$host_ip" "$host_name" >>/etc/hosts
+  done </data/hosts.d/toyin-node
+fi
 if [[ ! -d /data/mysql/mysql ]]; then
   echo "Initializing persistent MariaDB data directory..."
   mariadb-install-db --user=mysql --datadir=/data/mysql --skip-test-db >/dev/null
