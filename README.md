@@ -23,11 +23,11 @@ A self-hosted cloud control panel for Fly.io Machines. Customers connect their o
 3. Edit `.env`. Generate the secrets on your own machine:
 
    ```sh
-   openssl rand -hex 32   # JWT_SECRET
-   openssl rand -hex 16   # FLY_TOKEN_ENCRYPTION_KEY
+   openssl rand -hex 32   # SESSION_SECRET (or legacy JWT_SECRET)
+   openssl rand -hex 32   # FLY_TOKEN_ENCRYPTION_KEY (64 hex chars; AES-256-GCM)
    ```
 
-   Set a unique `OWNER_EMAIL`, `OWNER_USERNAME`, and `OWNER_PASSWORD` (12+ characters). Keep both secrets private and stable. Changing `FLY_TOKEN_ENCRYPTION_KEY` makes already-encrypted Fly.io tokens unreadable. Never commit `.env`.
+   Set a unique `OWNER_EMAIL`, `OWNER_USERNAME`, and `OWNER_PASSWORD` (12+ characters). Keep both secrets private and stable. Existing deployments using a 32-character legacy encryption key must keep that exact value; new deployments should use 64 hex characters. Changing `FLY_TOKEN_ENCRYPTION_KEY` makes already-encrypted Fly.io tokens and saved SSH credentials unreadable. Never commit `.env`.
 
 4. Build and start:
 
@@ -66,7 +66,7 @@ A `render.yaml` blueprint is included. SQLite data is durable only when a Render
 
 ## Security and operations
 
-- Each customer connects their own Fly.io organization token; tokens are encrypted at rest using AES-128-GCM and are never returned by the API after saving.
+- Each customer connects their own Fly.io organization token; tokens are encrypted at rest using AES-256-GCM for new 64-hex-character keys (legacy 32-character keys remain AES-128-GCM compatible) and are never returned by the API after saving.
 - Back up the persistent `/data` volume securely and test restore procedures.
 - Restrict public access during initial testing. Add HTTPS at the reverse proxy/hosting layer.
 - Review provider bills, quotas, API permissions, abuse reports and resource limits.
@@ -191,3 +191,53 @@ Machine creation now waits for a valid SSH protocol banner on the public root:22
 ## Pterodactyl / Wings provisioning update
 
 The machine image installs Docker Engine and starts it under Supervisor with `/data/docker` as its persistent data root. `/usr/local/bin/toyin-capability-check` reports Docker daemon, container, bridge network, privileged-container and cgroup information. The Cloud machine passes its selected RAM, disk and game-port settings into guest environment metadata. The Installer Bot reads the allocated RAM instead of trusting host-wide `/proc/meminfo`, verifies the persistent `/data` volume, runs live Docker/cgroup checks, creates a location and node through the Panel Application API, adds the explicitly mapped TCP/UDP allocations, generates Wings configuration, starts Wings under Supervisor, and imports egg JSON from the official Pterodactyl game-eggs and generic-eggs repositories. If Docker checks fail, Panel installation remains available but Wings is not enabled. Rebuild and publish the VPS image after updating this repository so newly created Machines receive the Docker Engine and port mappings.
+
+
+## Railway deployment (recommended)
+
+1. Push the **contents** of this ZIP to the root of your existing GitHub repository. Keep `Dockerfile`, `package.json`, `src/`, `public/`, `scripts/` and `vps-image/` at the repository root.
+2. In Railway, create or open the existing project and deploy the GitHub repository using the included root `Dockerfile`.
+3. Open the service **Volumes** settings and attach a persistent volume mounted at exactly `/data`. Do this before the first production boot. Do not remove or replace this volume during redeployments.
+4. Add the variables below in the Railway service **Variables** tab. Use the same encryption key already used by the current installation; do not generate a replacement during an update.
+5. Generate a public domain in Railway and use `/api/health` as the health-check path. Railway supplies `PORT`; this application listens on it.
+6. Redeploy. Check deployment logs for the persistence guard and the `M•Toyin Cloud running` startup message. A missing volume causes startup to fail deliberately rather than creating an empty customer database.
+
+### Required Railway variables
+
+- `NODE_ENV=production`
+- `PORT` — Railway supplies this automatically; do not hard-code it unless you have a reason.
+- `DATA_DIR=/data`
+- `SQLITE_PATH=/data/data.sqlite`
+- `REQUIRE_PERSISTENT_DATA=true`
+- `SESSION_SECRET` — at least 32 random characters; preserve it between deployments. `JWT_SECRET` is accepted as a backward-compatible alias.
+- `FLY_TOKEN_ENCRYPTION_KEY` — new installs: `openssl rand -hex 32` (64 hex characters). For an existing deployment, keep its exact current key, even if it is the older 32-character format.
+- `OWNER_EMAIL`, `OWNER_USERNAME`, `OWNER_PASSWORD` — used only to create the owner account when the database has no owner. Existing owner passwords are not reset at startup.
+
+Optional variables are documented in `.env.example`: `APP_NAME`, `LOG_LEVEL`, `FLY_API_URL`, `FLY_GRAPHQL_URL`, `FLY_ORG_SLUG`, machine resource maxima, `VPS_IMAGE`, `GAME_PORTS`, SMTP and Telegram bot settings. Each customer still connects their own Fly.io token in the dashboard; do not set a shared customer token in Railway variables.
+
+### Persistence and safe updates
+
+The SQLite database, encrypted Fly.io credentials, customer accounts, machine records, SSH private keys/passwords and Telegram polling offset live in `/data/data.sqlite`. Docker image layers and the application filesystem are not used for customer data. Schema changes are additive; startup does not drop tables or reset customer records. The process checks that `/data` is a mounted volume and refuses to start if it is missing. If the volume has its initialization marker but the database file disappears, startup also fails instead of silently presenting an empty customer list.
+
+Do not delete the Railway volume, and do not use a fresh volume for an update. Redeploying/rebuilding the image while retaining the same volume and environment secrets is the intended update process. Railway volume snapshots/backups are separate from application backups; use both where available.
+
+### Database backups and restore
+
+Automatic SQLite backups are written to `/data/backups/` after the app has been running for ten minutes and then daily. The newest 14 verified backups are retained. Backups contain customer data and encrypted secrets; protect them like the database itself.
+
+A manual backup can be run inside the app container with `npm run backup`. To restore, stop the Railway service, copy a verified backup to `/data/data.sqlite`, ensure the file is owned by the runtime `node` user (the entrypoint fixes `/data` ownership on startup), and start the service. Keep a separate copy of the damaged database before replacing it. Never restore while the app is writing to the database. If `.m-toyin-cloud-initialized` exists but `data.sqlite` is absent, the service intentionally refuses startup until a backup is restored.
+
+### Important encryption-key migration note
+
+The previous release used AES-128-GCM with a 32-hex-character key. This update continues to read/write that format when that same key is configured. New installations can use AES-256-GCM with a 64-hex-character key. Do not change a live installation from one key to another: the application cannot decrypt tokens, private keys or root passwords encrypted under the old key. A deliberate key rotation requires decrypting and re-encrypting every stored secret before replacing the environment variable; no automatic rotation is attempted.
+
+## Validation and platform limits
+
+- `/api/health` confirms that the web process and SQLite connection are responding; it does not prove Fly.io authentication, machine creation or Wings functionality.
+- `vps-image/capability-check.sh` performs live guest checks for Docker daemon, container startup, bridge networking, privileged containers and cgroup controllers. The installer must not report Wings as operational unless these tests and Panel-to-Wings checks pass.
+- Fly Machines are container-based microVMs, not conventional KVM VPSs. KVM/nested virtualization and arbitrary kernel module support are not provided. Docker-in-Fly and Wings are conditional and require tests on an actual created machine. Only the explicit game ports configured in `GAME_PORTS` are exposed; this build does not offer a general arbitrary port range.
+- This repository update can be syntax-checked locally, but no Railway deployment, live Fly Machine provisioning, public SSH test, Docker-in-Fly test, actual game-container launch or external Panel-to-Wings test can be claimed unless performed on your accounts and machines.
+
+\n### Telegram owner notification for every VPS order
+
+Set `BOT_TOKEN` to the Telegram bot token and `OWNER_ID` to the owner's numeric Telegram user ID. The bot sends a private `YOUR VPS IS READY!` message to that owner after every successful machine creation, whether the creator is a customer or the owner. The notification includes a persistent order reference (`ORD-XXXXXXXX`), public IP, root SSH credentials, SSH port/command, Ubuntu version, region, allocated CPU/RAM/storage and expiry date. The order reference is stored in the machine record and returned with the create response. If Telegram delivery fails, machine creation is not rolled back; the error is logged and `ownerTelegramSent` is false in the API response. Keep the bot token secret. Start a private chat with the bot and send `/id` to obtain your numeric Telegram ID.

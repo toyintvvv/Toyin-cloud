@@ -1,31 +1,39 @@
-# GitHub + Docker deployment
+# GitHub + Docker / Railway deployment
 
-1. Extract this ZIP. Upload the contents of `M-Toyin-Cloud-GitHub-Ready/` to the root of your GitHub repository.
-2. On the Docker host, run `cp .env.example .env` and edit the values.
-3. Generate secrets:
-   - `JWT_SECRET`: `openssl rand -hex 32` (at least 32 characters)
-   - `FLY_TOKEN_ENCRYPTION_KEY`: `openssl rand -hex 16` (exactly 32 hex characters)
-4. Set a strong owner password (12+ characters). Keep `.env` out of GitHub.
-5. Start the app:
+Upload the contents of this ZIP to the root of your existing GitHub repository.
+Build from the repository root using the included Dockerfile.
 
-   ```sh
-   docker compose up -d --build
-   ```
+## Required production setup
 
-6. Visit `http://YOUR_SERVER_IP:3000`; check `/api/health`.
+1. Attach a durable volume at exactly `/data` before starting the service.
+2. Copy the variables from `.env.example` into the hosting provider's secret/environment settings.
+3. Set `DATA_DIR=/data`, `SQLITE_PATH=/data/data.sqlite` and `REQUIRE_PERSISTENT_DATA=true`.
+4. Keep `SESSION_SECRET` and `FLY_TOKEN_ENCRYPTION_KEY` unchanged across all redeployments. For an existing release, retain the exact old encryption key; do not generate a new one.
+5. Deploy with `npm start` (the Dockerfile entrypoint handles this) and configure `/api/health` as the health check.
 
-Useful commands:
+Railway users: attach a Railway Volume to the service at `/data`. Do not rely on the container filesystem. The service deliberately refuses to start without the mounted volume in production.
+
+## Local Docker Compose
 
 ```sh
-docker compose logs -f m-toyin-cloud
+cp .env.example .env
+# Edit .env and generate SESSION_SECRET / FLY_TOKEN_ENCRYPTION_KEY as documented.
 docker compose up -d --build
-docker compose down
+docker compose logs -f m-toyin-cloud
 ```
 
-The SQLite database is stored in the named `mt_cloud_data` volume at `/data`. Do not use `docker compose down -v` unless you want to delete that data. For Render, mount a persistent disk at `/data` and configure all required secrets in the Render dashboard.
+The named `mt_cloud_data` volume stores the database and backups. Do not run
+`docker compose down -v` unless you intend to erase all persistent customer data.
 
-The Dockerfile installs production dependencies during image build and starts the service with `npm start`. The app is SQLite-based. Each customer connects their own Fly.io organization token and Fly.io bills that organization directly. Customers must comply with Fly.io's current Terms of Service. Provider integrations still require live testing with a real account.
+## Backups
 
+Automatic verified SQLite backups are stored in `/data/backups` after startup
+and daily; the newest 14 are retained. Run `npm run backup` for a manual backup.
+See README.md for the restore procedure.
 
-The root Dockerfile copies `package.json`, `src/` and `public/` directly. Build
-from the repository root; no nested source ZIP is required.
+## Important limits
+
+Fly Machines are container-based microVMs, not conventional KVM VPSs.
+Docker/Wings support is conditional on live checks inside an actual Fly Machine.
+The app health check does not certify Fly token validity, provisioning, game
+container startup, or Panel-to-Wings connectivity.

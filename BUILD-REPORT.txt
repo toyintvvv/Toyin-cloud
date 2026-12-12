@@ -1,18 +1,45 @@
-M•Toyin Cloud — update report
+M•TOYIN CLOUD — UPDATE / VALIDATION REPORT
 
-Role: creates Fly.io VPS machines. It does not install the Panel itself; the Telegram Installer Bot does that.
+Project baseline:
+- Updated the supplied Toyin-Cloud(9).zip in place; retained the existing Express application, dashboard assets, Fly.io token-per-customer workflow, machine lifecycle routes, visual branding, Telegram owner bot and Ubuntu guest-image workflow.
+- No unrelated replacement application was introduced.
 
-Changes in this build:
-- Ubuntu 24.04 image installs PHP 8.3, Composer, Node.js, Python, MariaDB, Redis, Nginx, SSH, Docker Engine/Compose and Supervisor.
-- Docker and containerd data, MariaDB, Redis, Let's Encrypt certificates, Panel files, Wings config/binary, Nginx/Supervisor configs, cron jobs and the node host alias are persisted under the attached /data volume.
-- Machine capability-check script tests Docker daemon, hello-world container, bridge network/default route, privileged containers and CPU/memory/pids cgroup controllers.
-- Machine creation passes exact configured RAM, disk and game-port metadata into the guest so the Installer Bot does not mistake host-wide /proc/meminfo values for the VM allocation.
-- Pterodactyl-ready machines require at least 4 GB RAM, 20 GB disk and dual-stack networking with a dedicated public IPv4.
-- Fly services expose SSH 22, HTTP 80, guest-Nginx HTTPS 443, SFTP 2022, and three explicit TCP+UDP game ports (default 19132, 25565, 27015). Public 443 is raw TCP to guest Nginx so Certbot certificates terminate inside the machine.
+Application changes:
+- SQLite defaults to /data/data.sqlite; production requires a mounted persistent /data volume.
+- Startup fails clearly if the persistent volume is absent, if SQLITE_PATH is outside DATA_DIR, or if an initialized volume has lost its database file.
+- Additive SQLite migrations remain in place; no table-drop/reset logic was added.
+- Owner bootstrap is now idempotent and does not reset the owner's password on each deployment.
+- Fly token, SSH private-key and root-password encryption supports AES-256-GCM for new 64-hex-character keys and remains compatible with existing 32-hex-character AES-128-GCM deployments. Keep the current key unchanged.
+- Fly API and GraphQL endpoints are configurable through environment variables.
+- Automatic verified SQLite backups run after startup and daily; the newest 14 are retained in /data/backups. `npm run backup` creates a manual backup.
+- Railway deployment metadata now includes the Dockerfile build, /api/health health check and restart policy.
+- Added Railway persistent-volume and environment-variable setup, backup/restore and key-migration documentation.
 
-Important platform limit:
-- This Fly profile is intentionally limited to three game-port numbers. Fly UDP requires dedicated IPv4 and Fly's November 2026 networking update notes reduced TCP offload when UDP services are registered. This is not full multi-port game-hosting coverage. Use a conventional VPS with direct public port access for broad egg/game support.
+Guest image:
+- Ubuntu 24.04 base.
+- Docker Engine, containerd, Docker Compose plugin, OpenSSH, Python/pip, Node.js/npm, Git, PHP 8.3, Composer, MariaDB, Redis, NGINX, PHP-FPM, cron and Supervisor.
+- Docker and service data use /data where configured.
+- SSH is guest port 2222; Fly public TCP port 22 maps to guest 2222.
+- The capability checker reports live Docker daemon/container/network/privileged-container and cgroup information, plus /data volume capacity and selected resource metadata.
+- Fly Machines remain container-based microVMs, not KVM VPSs. Wings is conditional on live Docker/cgroup/network tests. Only explicit configured TCP/UDP game ports are exposed; arbitrary port-range networking is not promised.
 
-Validation performed:
-- JavaScript syntax, shell syntax, JSON and YAML parsing passed in the build workspace.
-- No live Render deployment, Fly Machine creation, GHCR image publication or public-network game-server test was performed.
+Local validation performed in this workspace:
+- `node --check src/server.js`: PASS
+- `node --check scripts/backup-db.js`: PASS
+- `sh -n entrypoint.sh`: PASS
+- `bash -n vps-image/entrypoint.sh`: PASS
+- `bash -n vps-image/capability-check.sh`: PASS
+- JSON parsing for package.json and railway.json: PASS
+- YAML parsing for docker-compose.yml and render.yaml: PASS
+
+Not performed / cannot be certified from this offline workspace:
+- Docker image build and package installation against live Ubuntu/Docker repositories.
+- Railway deployment, persistent-volume mount verification on the user's service, restart/redeploy/crash/rebuild lifecycle tests.
+- Live Fly.io token validation, machine creation, stop/start/delete, provider quota and actual allocated resource checks.
+- Publishing the guest image to GHCR or creating a live Fly Machine.
+- Actual nested Docker daemon, cgroup delegation, privileged-container and bridge networking tests inside a Fly Machine.
+- Real game-container startup, external Wings API connectivity, SFTP connectivity or Panel-to-Wings server creation/control.
+- Pelican support on Fly; this image is not certified for Pelican Wings and KVM/nested virtualization is not available.
+
+Do not describe unperformed live tests as passed. Before production, attach /data in Railway, preserve the existing encryption key and volume, deploy, then run the guest capability check and a real game-server/Panel-to-Wings test.
+\nTelegram owner VPS-ready DM: implemented in source; requires live BOT_TOKEN and OWNER_ID to verify delivery. Each successful machine gets a persistent ORD-XXXXXXXX order reference. Live Telegram delivery not tested in this build environment.\n
