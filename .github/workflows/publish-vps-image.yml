@@ -19,9 +19,127 @@ concurrency:
   group: publish-vps-image
   cancel-in-progress: false
 
+env:
+  IMAGE_NAME: m-toyin-ubuntu-vps
+
 jobs:
-  build:
-    name: Build Ubuntu 24.04 VPS Image
+  validate:
+    name: Validate VPS Image Files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check required files
+        run: |
+          set -euo pipefail
+
+          test -f vps-image/Dockerfile
+          test -f vps-image/entrypoint.sh
+          test -f vps-image/supervisord.conf
+
+          test -s vps-image/Dockerfile
+          test -s vps-image/entrypoint.sh
+          test -s vps-image/supervisord.conf
+
+          bash -n vps-image/entrypoint.sh
+
+          echo "VPS image files validated."
+
+  build-test:
+    name: Build and Test Ubuntu 24.04 Image
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build test image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./vps-image
+          file: ./vps-image/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: m-toyin-vps:test
+          cache-from: type=gha
+
+      - name: Verify installed components
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            --entrypoint /bin/bash \
+            m-toyin-vps:test \
+            -lc '
+              set -e
+
+              echo "Checking Ubuntu..."
+              grep -q "24.04" /etc/os-release
+
+              echo "Checking Node.js..."
+              node --version
+
+              echo "Checking npm..."
+              npm --version
+
+              echo "Checking Python..."
+              python3 --version
+
+              echo "Checking pip..."
+              python3 -m pip --version
+
+              echo "Checking Git..."
+              git --version
+
+              echo "Checking SSH..."
+              sshd -t
+
+              echo "Checking Docker..."
+              docker --version
+
+              echo "Checking Docker Compose..."
+              docker compose version
+
+              echo "Checking Supervisor..."
+              supervisord --version
+
+              echo "All required component checks passed."
+            '
+
+      - name: Test container startup
+        run: |
+          set -euo pipefail
+
+          docker run -d \
+            --name m-toyin-vps-test \
+            m-toyin-vps:test
+
+          sleep 5
+
+          if [ "$(docker inspect -f '{{.State.Running}}' m-toyin-vps-test)" != "true" ]; then
+            docker logs m-toyin-vps-test
+            exit 1
+          fi
+
+          docker logs m-toyin-vps-test
+
+      - name: Check services
+        if: always()
+        run: |
+          docker logs m-toyin-vps-test || true
+          docker rm -f m-toyin-vps-test || true
+
+  publish:
+    name: Publish Ubuntu 24.04 VPS Image
+    needs: build-test
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -29,15 +147,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate image files
+      - name: Set lowercase image name
+        id: image
         run: |
-          set -e
+          set -euo pipefail
 
-          test -f vps-image/Dockerfile
-          test -f vps-image/entrypoint.sh
-          test -f vps-image/supervisord.conf
-
-          echo "All required VPS image files found."
+          echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" \
+            >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -48,11 +164,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set lowercase image name
-        id: image
-        run: |
-          echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/m-toyin-ubuntu-vps" >> "$GITHUB_OUTPUT"
 
       - name: Build and publish VPS image
         uses: docker/build-push-action@v6
@@ -72,5 +183,7 @@ jobs:
 
       - name: Report published image
         run: |
-          echo "VPS image successfully published."
+          echo "Ubuntu VPS image successfully published."
           echo "Image: ${{ steps.image.outputs.name }}:latest"
+          echo "Commit: $GITHUB_SHA"
+          echo "Platform: linux/amd64"
