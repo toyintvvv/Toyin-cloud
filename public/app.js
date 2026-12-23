@@ -41,7 +41,7 @@ function launch(){
   </fieldset>
   <label>Lifespan in days<input id="lifespan" name="lifespanDays" type="number" min="1" max="3650" value="30"></label>
   <div class="day-picks">${[1,3,7,14,30].map(n=>`<button type="button" class="day-pick ${n===30?'selected':''}" data-days="${n}">${n} ${n===1?'day':'days'}</button>`).join('')}</div>
-  <p class="launch-note">When the time ends the server is deleted from your Fly account, including its disk. You can renew before then. Open ports: SSH 22, HTTP 80, HTTPS 443, SFTP 2022, and game ports 19132, 25565, 27015 (TCP + UDP). Wings listens internally on 8080 behind HTTPS 443. This Fly profile is limited to these three game ports.</p>
+  <p class="launch-note">When the time ends the server is deleted from your Fly account, including its disk. You can renew before then. Open ports: SSH 22, HTTP 80, HTTPS 443, Wings API TCP 8080, SFTP 2022, and game ports 19132, 25565, 27015 (TCP + UDP). This Fly profile is limited to these three game ports.</p>
   <label class="billing-consent"><input id="billing-consent" type="checkbox" required><span>I authorize this server to be created in my connected Fly.io organization and understand that compute, storage and selected IP usage may incur charges. The server and attached disk will be deleted after the selected lifespan.</span></label>
   <p id="launchmsg" class="flash" hidden></p><div id="launchresult"></div>
   <button class="btn wide" id="launchbtn">Launch server</button>
