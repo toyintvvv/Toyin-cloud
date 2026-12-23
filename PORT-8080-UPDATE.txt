@@ -1,0 +1,30 @@
+TOYIN CLOUD — DIRECT WINGS TCP 8080 MAPPING
+
+File to update: src/server.js
+Do NOT edit index.js. The backend entry point is src/server.js.
+
+The Fly Machines API config.services array now includes this service entry:
+
+{protocol:'tcp',internal_port:8080,ports:[{port:8080}]}
+
+The complete services array in the Machine creation payload is:
+
+services:[
+  {protocol:'tcp',internal_port:2222,ports:[{port:22}]},
+  {protocol:'tcp',internal_port:2022,ports:[{port:2022}]},
+  {protocol:'tcp',internal_port:80,ports:[{port:80,handlers:['http'],force_https:false}]},
+  {protocol:'tcp',internal_port:443,ports:[{port:443}]},
+  {protocol:'tcp',internal_port:8080,ports:[{port:8080}]},
+  ...gamePortServices
+]
+
+The service-count guard is updated to account for five management mappings:
+SSH 22, SFTP 2022, HTTP 80, HTTPS 443, and Wings API TCP 8080.
+Three configured game ports can still be mapped on TCP and UDP.
+
+Deployment notes:
+1. Commit/push the updated project to GitHub.
+2. Redeploy the M•Toyin Cloud dashboard/backend service so new Machines receive this configuration.
+3. The VPS image already exposes container port 8080, so this change does not require rebuilding the image solely for the Fly public port mapping.
+4. This change applies to newly created Machines. Existing Machines keep their old Fly config until their complete config is updated through the Machines API or they are recreated.
+5. The mapping only forwards TCP traffic. Wings must actually be listening on 0.0.0.0:8080 inside the guest, and its own TLS/HTTP configuration must match the Panel node settings. Verify external connectivity before marking Wings active.
