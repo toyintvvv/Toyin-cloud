@@ -327,7 +327,7 @@ app.post('/api/machines',auth,async(req,res)=>{
     const gamePorts=gamePortParts.map(Number);
     if(gamePorts.length>3||gamePorts.some(p=>!Number.isInteger(p)||p<1025||p>65535)||new Set(gamePorts).size!==gamePorts.length) return res.status(400).json({error:'GAME_PORTS must contain 1–3 unique ports between 1025 and 65535.'});
     const gamePortServices=gamePorts.flatMap(port=>[{protocol:'tcp',internal_port:port,ports:[{port}]},{protocol:'udp',internal_port:port,ports:[{port}]}]);
-    if(gamePortServices.length+4>10) return res.status(400).json({error:'This Toyin Fly profile allows at most three game ports alongside its four management mappings.'});
+    if(gamePortServices.length+5>11) return res.status(400).json({error:'This Toyin Fly profile allows at most three game ports alongside its five management mappings (SSH, HTTP, HTTPS, Wings API 8080 and SFTP).'});
     const credentials=generateSshCredentials(name);
     const rootPassword=generateRootPassword();
     appName=`mtc${req.user.id}${crypto.randomBytes(4).toString('hex')}`.slice(0,30);
@@ -347,7 +347,7 @@ app.post('/api/machines',auth,async(req,res)=>{
     if(!volumeId) throw new Error('Fly.io did not return a volume ID. The incomplete app was rolled back.');
     const machinePayload={
       name,region,skip_launch:false,
-      config:{image:vpsImage,env:{SSH_AUTHORIZED_KEY:credentials.publicKey,SSH_ROOT_PASSWORD:rootPassword,VPS_SERVER_NAME:name,TOYIN_VPS_MEMORY_MB:String(mem),TOYIN_VPS_DISK_GB:String(diskGb),TOYIN_VPS_CPU_COUNT:String(cpus),TOYIN_VPS_GAME_PORTS:gamePorts.join(','),TOYIN_VPS_IP_MODE:ipModeValue},guest:{cpu_kind:kind,cpus,memory_mb:mem},mounts:[{volume:volumeId,path:'/data'}],services:[{protocol:'tcp',internal_port:2222,ports:[{port:22}]},{protocol:'tcp',internal_port:2022,ports:[{port:2022}]},{protocol:'tcp',internal_port:80,ports:[{port:80,handlers:['http'],force_https:false}]},{protocol:'tcp',internal_port:443,ports:[{port:443}]},...gamePortServices],restart:{policy:'always'}}
+      config:{image:vpsImage,env:{SSH_AUTHORIZED_KEY:credentials.publicKey,SSH_ROOT_PASSWORD:rootPassword,VPS_SERVER_NAME:name,TOYIN_VPS_MEMORY_MB:String(mem),TOYIN_VPS_DISK_GB:String(diskGb),TOYIN_VPS_CPU_COUNT:String(cpus),TOYIN_VPS_GAME_PORTS:gamePorts.join(','),TOYIN_VPS_IP_MODE:ipModeValue},guest:{cpu_kind:kind,cpus,memory_mb:mem},mounts:[{volume:volumeId,path:'/data'}],services:[{protocol:'tcp',internal_port:2222,ports:[{port:22}]},{protocol:'tcp',internal_port:2022,ports:[{port:2022}]},{protocol:'tcp',internal_port:80,ports:[{port:80,handlers:['http'],force_https:false}]},{protocol:'tcp',internal_port:443,ports:[{port:443}]},{protocol:'tcp',internal_port:8080,ports:[{port:8080}]},...gamePortServices],restart:{policy:'always'}}
     };
     // Fly may have no free host capacity for a large Machine on the host that
     // owns the newly-created volume. Retry only this explicit capacity failure;
